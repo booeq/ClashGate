@@ -1,0 +1,8 @@
+# Build artifacts & caches
+src-tauri/target/
+artifacts/
+*.exe
+*.msi
+*.log
+.DS_Store
+Thumbs.db

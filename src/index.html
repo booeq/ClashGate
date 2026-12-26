@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ClashGate</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Left Sidebar (Clash Verge Rev style) -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+            <polyline points="9 12 11 14 15 10"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <div class="brand-name">ClashGate</div>
+          <div class="brand-sub">白名单分流</div>
+        </div>
+      </div>
+
+      <nav class="nav-list">
+        <button class="nav-item active" data-tab="whitelist">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          <span>白名单</span>
+          <span class="nav-badge" id="nav-enabled-count">0</span>
+        </button>
+        <button class="nav-item" data-tab="traffic">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+          <span>流量统计</span>
+        </button>
+        <button class="nav-item" data-tab="processes">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 9h6v6H9z"/></svg>
+          <span>进程扫描</span>
+        </button>
+        <button class="nav-item" data-tab="preview">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+          <span>规则</span>
+        </button>
+        <button class="nav-item" data-tab="settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span>设置</span>
+        </button>
+      </nav>
+
+      <!-- Compact Bottom Clash Status -->
+      <div class="sidebar-footer">
+        <div class="status-card" id="clash-status-card" title="点击刷新状态">
+          <div class="status-row">
+            <span class="status-dot" id="status-dot"></span>
+            <span class="status-title" id="status-title">检测中...</span>
+          </div>
+          <div class="status-meta" id="status-meta"></div>
+          <div class="status-pills" id="status-pills"></div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <main class="main-area">
+      <header class="topbar">
+        <div class="topbar-left">
+          <h1 id="page-title">应用白名单</h1>
+          <span class="dirty-badge hidden" id="dirty-badge">未应用</span>
+        </div>
+        <div class="topbar-actions">
+          <button class="btn btn-secondary" id="btn-add-app">+ 添加</button>
+          <button class="btn btn-primary" id="btn-apply">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="20 6 9 17 4 12"/></svg>
+            <span>应用</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Tab 1: Whitelist (Clean & Compact) -->
+      <section class="tab-panel active" id="tab-whitelist">
+        <!-- Single-row Master Bar -->
+        <div class="card master-bar">
+          <div class="master-left">
+            <span class="master-title">仅放行勾选应用</span>
+            <span class="master-sub" id="hero-summary">其余全部直连</span>
+            <span class="tun-chip hidden" id="tun-hint-chip" title="如需让 Codex 等命令行工具走白名单，建议在 Clash Verge 开启 TUN 模式">TUN 未开</span>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="master-whitelist-toggle" checked />
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <!-- Compact Filter Bar -->
+        <div class="toolbar">
+          <div class="filter-pills" id="category-filters">
+            <button class="pill active" data-cat="全部">全部</button>
+            <button class="pill" data-cat="AI 工具">AI</button>
+            <button class="pill" data-cat="浏览器">浏览器</button>
+            <button class="pill" data-cat="开发工具">开发</button>
+            <button class="pill" data-cat="自定义">自定义</button>
+          </div>
+          <input type="text" class="search-input" id="app-search" placeholder="搜索..." />
+        </div>
+
+        <!-- Clean App Cards Grid -->
+        <div class="app-grid" id="app-grid"></div>
+      </section>
+
+      <!-- Tab: Traffic Statistics -->
+      <section class="tab-panel" id="tab-traffic">
+        <div class="toolbar">
+          <div class="filter-pills" id="traffic-range-pills">
+            <button class="pill active" data-range="today">今日</button>
+            <button class="pill" data-range="7d">近 7 天</button>
+            <button class="pill" data-range="30d">近 30 天</button>
+          </div>
+          <div class="traffic-tools">
+            <span class="rec-indicator" id="traffic-rec-status">
+              <span class="rec-dot"></span>
+              <span id="traffic-rec-text">采样中</span>
+            </span>
+            <button class="btn btn-secondary btn-xs" id="btn-clear-traffic">清空记录</button>
+          </div>
+        </div>
+
+        <!-- 3 Summary KPI Cards -->
+        <div class="kpi-grid">
+          <div class="card kpi-card">
+            <div class="kpi-label"><span class="dot-blue"></span>梯子消耗</div>
+            <div class="kpi-value proxy" id="kpi-proxy">0 B</div>
+          </div>
+          <div class="card kpi-card">
+            <div class="kpi-label"><span class="dot-green"></span>直连已省</div>
+            <div class="kpi-value direct" id="kpi-direct">0 B</div>
+          </div>
+          <div class="card kpi-card">
+            <div class="kpi-label">流量总计 <span class="kpi-ratio" id="kpi-ratio">梯子 0%</span></div>
+            <div class="kpi-value" id="kpi-total">0 B</div>
+          </div>
+        </div>
+
+        <!-- Time-Period Stacked Bar Chart -->
+        <div class="card chart-card">
+          <div class="chart-head">
+            <div class="chart-title-wrap">
+              <h2 id="chart-title">时段分布 · 全部汇总</h2>
+              <button class="pill hidden" id="btn-clear-app-filter">返回全部</button>
+            </div>
+            <div class="chart-legend">
+              <span><i class="legend-dot blue"></i>梯子</span>
+              <span><i class="legend-dot green"></i>直连</span>
+            </div>
+          </div>
+          <div class="bar-chart-wrap">
+            <div class="bar-chart" id="traffic-bar-chart"></div>
+          </div>
+          <div class="chart-tooltip hidden" id="chart-tooltip"></div>
+        </div>
+
+        <!-- Per-App Traffic Ranking -->
+        <div class="card">
+          <div class="section-head">
+            <h2>分软件排行 <span class="head-hint">点击任意软件查看时段分布</span></h2>
+            <div class="mode-toggle" id="traffic-sort-toggle">
+              <button class="mode-btn active" data-sort="proxy">按梯子</button>
+              <button class="mode-btn" data-sort="total">按总流量</button>
+            </div>
+          </div>
+          <div class="rank-list" id="traffic-rank-list"></div>
+        </div>
+      </section>
+
+      <!-- Tab 2: Running Processes -->
+      <section class="tab-panel" id="tab-processes">
+        <div class="card">
+          <div class="section-head">
+            <h2>运行中的程序</h2>
+            <button class="btn btn-secondary btn-xs" id="btn-refresh-procs">刷新</button>
+          </div>
+          <div class="toolbar">
+            <input type="text" class="search-input full" id="proc-search" placeholder="筛选进程名或路径..." />
+          </div>
+          <div class="proc-list" id="proc-list"></div>
+        </div>
+      </section>
+
+      <!-- Tab 3: Rule Preview -->
+      <section class="tab-panel" id="tab-preview">
+        <div class="card">
+          <div class="section-head">
+            <h2>Mihomo 规则预览</h2>
+            <button class="btn btn-secondary btn-xs" id="btn-copy-rules">复制</button>
+          </div>
+          <pre class="code-box" id="rules-preview-box">加载中...</pre>
+        </div>
+      </section>
+
+      <!-- Tab 4: Settings -->
+      <section class="tab-panel" id="tab-settings">
+        <div class="card settings-card">
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-label">代理出口分组</div>
+              <div class="setting-desc">「全代理」应用的流量出口</div>
+            </div>
+            <select class="select-input" id="setting-proxy-group">
+              <option value="auto">自动（推荐）</option>
+            </select>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-label">关闭窗口时最小化到托盘</div>
+              <div class="setting-desc">保持后台轻量记录分时段流量统计</div>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="setting-minimize-tray" checked />
+              <span class="slider"></span>
+            </label>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-label">外观主题</div>
+            </div>
+            <select class="select-input" id="setting-theme">
+              <option value="system">跟随系统</option>
+              <option value="light">浅色</option>
+              <option value="dark">深色</option>
+            </select>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-label">Clash Verge 目录</div>
+              <div class="setting-desc" id="setting-dir-display">检测中...</div>
+            </div>
+            <button class="btn btn-secondary btn-xs" id="btn-pick-clash-dir">更改</button>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-label">恢复原版规则</div>
+              <div class="setting-desc">关闭白名单并还原原始 Script.js</div>
+            </div>
+            <button class="btn btn-danger-outline btn-xs" id="btn-restore-clash">一键恢复</button>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-label">重置默认应用</div>
+            </div>
+            <button class="btn btn-secondary btn-xs" id="btn-reset-apps">重置</button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Add Custom App Modal -->
+  <div class="modal-backdrop hidden" id="add-modal">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>添加软件</h3>
+        <button class="icon-btn" id="btn-close-modal">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label>名称</label>
+          <input type="text" class="text-input" id="add-name" placeholder="例如：Cursor" />
+        </div>
+        <div class="form-group">
+          <label>匹配方式</label>
+          <div class="seg-group" id="add-match-type">
+            <button class="seg-btn active" data-val="dir">按目录</button>
+            <button class="seg-btn" data-val="exe">按 .exe</button>
+            <button class="seg-btn" data-val="name">按进程名</button>
+          </div>
+        </div>
+        <div class="form-group">
+          <label id="add-pattern-label">安装目录</label>
+          <div class="input-with-btn">
+            <input type="text" class="text-input" id="add-pattern" placeholder="选择或输入路径" />
+            <button class="btn btn-secondary" id="btn-browse-target">浏览</button>
+          </div>
+        </div>
+        <div class="form-group">
+          <label>分流模式</label>
+          <div class="seg-group" id="add-proxy-mode">
+            <button class="seg-btn active" data-val="force_proxy">全代理</button>
+            <button class="seg-btn" data-val="smart_proxy">智能分流（国内直连）</button>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" id="btn-cancel-modal">取消</button>
+        <button class="btn btn-primary" id="btn-confirm-add">添加</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div class="toast hidden" id="toast"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
