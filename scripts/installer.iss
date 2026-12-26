@@ -1,6 +1,6 @@
 #define MyAppName "ClashGate"
 #ifndef MyAppVersion
-  #define MyAppVersion "0.1.0"
+  #define MyAppVersion "0.3.0"
 #endif
 #define MyAppPublisher "ClashGate"
 #define MyAppExeName "clash-gate.exe"
@@ -14,7 +14,7 @@ DefaultDirName={localappdata}\Programs\{#MyAppName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
-OutputDir=..\artifacts\v{#MyAppVersion}
+OutputDir=..\dist
 OutputBaseFilename={#MyAppName}-Windows-v{#MyAppVersion}-setup
 SetupIconFile=..\src-tauri\icons\icon.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}

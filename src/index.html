@@ -44,6 +44,7 @@
         <button class="nav-item" data-tab="settings">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
           <span>设置</span>
+          <span class="update-dot nav-dot hidden" id="nav-update-dot"></span>
         </button>
       </nav>
 
@@ -72,6 +73,10 @@
           <button class="btn btn-primary" id="btn-apply">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="20 6 9 17 4 12"/></svg>
             <span>应用</span>
+          </button>
+          <button class="icon-gear-btn" id="btn-topbar-settings" title="设置">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            <span class="update-dot hidden" id="topbar-update-dot"></span>
           </button>
         </div>
       </header>
@@ -198,61 +203,184 @@
 
       <!-- Tab 4: Settings -->
       <section class="tab-panel" id="tab-settings">
-        <div class="card settings-card">
-          <div class="setting-row">
-            <div class="setting-info">
-              <div class="setting-label">代理出口分组</div>
-              <div class="setting-desc">「全代理」应用的流量出口</div>
+        <div id="settings-main-view">
+          <div class="card settings-card">
+            <div class="setting-row">
+              <div class="setting-info">
+                <div class="setting-label">代理出口分组</div>
+                <div class="setting-desc">「全代理」应用的流量出口</div>
+              </div>
+              <select class="select-input" id="setting-proxy-group">
+                <option value="auto">自动（推荐）</option>
+              </select>
             </div>
-            <select class="select-input" id="setting-proxy-group">
-              <option value="auto">自动（推荐）</option>
-            </select>
+
+            <div class="setting-row">
+              <div class="setting-info">
+                <div class="setting-label">关闭窗口时最小化到托盘</div>
+                <div class="setting-desc">保持后台轻量记录分时段流量统计</div>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="setting-minimize-tray" checked />
+                <span class="slider"></span>
+              </label>
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-info">
+                <div class="setting-label">外观主题</div>
+              </div>
+              <select class="select-input" id="setting-theme">
+                <option value="system">跟随系统</option>
+                <option value="light">浅色</option>
+                <option value="dark">深色</option>
+              </select>
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-info">
+                <div class="setting-label">Clash Verge 目录</div>
+                <div class="setting-desc" id="setting-dir-display">检测中...</div>
+              </div>
+              <button class="btn btn-secondary btn-xs" id="btn-pick-clash-dir">更改</button>
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-info">
+                <div class="setting-label">恢复原版规则</div>
+                <div class="setting-desc">关闭白名单并还原原始 Script.js</div>
+              </div>
+              <button class="btn btn-danger-outline btn-xs" id="btn-restore-clash">一键恢复</button>
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-info">
+                <div class="setting-label">重置默认应用</div>
+              </div>
+              <button class="btn btn-secondary btn-xs" id="btn-reset-apps">重置</button>
+            </div>
+
+            <div class="setting-row setting-row-clickable" id="btn-open-about" role="button" tabindex="0">
+              <div class="setting-info">
+                <div class="setting-label">关于 ClashGate</div>
+                <div class="setting-desc">版本信息、自动更新与数据目录</div>
+              </div>
+              <div class="setting-entry-right">
+                <span class="version-inline" id="settings-version-text">v0.3.0</span>
+                <span class="update-dot hidden" id="about-entry-dot"></span>
+                <span class="chevron-icon">›</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- About ClashGate Sub-view (4-Section Standard Layout) -->
+        <div id="settings-about-view" class="hidden">
+          <div class="about-nav-bar">
+            <button class="btn btn-secondary btn-xs" id="btn-back-settings">← 返回设置</button>
           </div>
 
-          <div class="setting-row">
-            <div class="setting-info">
-              <div class="setting-label">关闭窗口时最小化到托盘</div>
-              <div class="setting-desc">保持后台轻量记录分时段流量统计</div>
+          <!-- Section 1: Top Centered Brand Card -->
+          <div class="card about-brand-card">
+            <div class="about-brand-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                <polyline points="9 12 11 14 15 10"/>
+              </svg>
             </div>
-            <label class="switch">
-              <input type="checkbox" id="setting-minimize-tray" checked />
-              <span class="slider"></span>
-            </label>
+            <div class="about-brand-name">ClashGate</div>
+            <div class="about-brand-desc">Clash Verge Rev 的轻量级 Windows 白名单分流配置与流量统计工具</div>
+            <span class="about-version-badge" id="about-version-badge">v0.3.0</span>
           </div>
 
-          <div class="setting-row">
-            <div class="setting-info">
-              <div class="setting-label">外观主题</div>
+          <!-- Section 2: Version & Auto-Update -->
+          <div class="card about-update-card">
+            <div class="setting-row">
+              <div class="setting-info">
+                <div class="setting-label">软件更新</div>
+                <div class="setting-desc" id="about-update-status">点击检查 GitHub Releases 最新版本</div>
+              </div>
+              <button class="btn btn-primary btn-xs" id="btn-check-update">检查更新</button>
             </div>
-            <select class="select-input" id="setting-theme">
-              <option value="system">跟随系统</option>
-              <option value="light">浅色</option>
-              <option value="dark">深色</option>
-            </select>
+
+            <div class="update-available-box hidden" id="about-update-available">
+              <div class="update-available-head">
+                <span class="update-new-tag" id="about-latest-version">发现新版本</span>
+                <span class="update-date" id="about-published-at"></span>
+              </div>
+              <pre class="release-notes-box" id="about-release-notes"></pre>
+              <div class="update-action-row">
+                <span class="update-asset-meta" id="about-asset-meta"></span>
+                <button class="btn btn-primary btn-xs" id="btn-install-update">立即更新</button>
+              </div>
+              <div class="update-progress-wrap hidden" id="about-progress-wrap">
+                <div class="update-progress-bar">
+                  <div class="update-progress-fill" id="about-progress-fill" style="width:0%"></div>
+                </div>
+                <div class="update-progress-text">
+                  <span id="about-progress-msg">准备下载...</span>
+                  <span id="about-progress-pct">0%</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-info">
+                <div class="setting-label">启动时静默检查更新</div>
+                <div class="setting-desc">检测到新版本仅以红点提示，不弹窗打断</div>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="setting-silent-update" checked />
+                <span class="slider"></span>
+              </label>
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-info">
+                <div class="setting-label">更新凭据</div>
+                <div class="setting-desc" id="about-token-source">检测中...</div>
+              </div>
+              <button class="btn btn-secondary btn-xs" id="btn-toggle-token">配置</button>
+            </div>
+
+            <div class="token-editor hidden" id="about-token-editor">
+              <div class="input-with-btn">
+                <input type="password" class="text-input" id="input-updater-token" placeholder="输入只读 GitHub PAT（仅存本地 %APPDATA%\ClashGate）" />
+                <button class="btn btn-primary btn-xs" id="btn-save-token">保存</button>
+                <button class="btn btn-secondary btn-xs" id="btn-clear-token">清除</button>
+              </div>
+            </div>
           </div>
 
-          <div class="setting-row">
-            <div class="setting-info">
-              <div class="setting-label">Clash Verge 目录</div>
-              <div class="setting-desc" id="setting-dir-display">检测中...</div>
+          <!-- Section 3: 3 Utility Items -->
+          <div class="card about-links-card">
+            <div class="setting-row setting-row-clickable" id="btn-open-changelog" role="button" tabindex="0">
+              <div class="setting-info">
+                <div class="setting-label">更新日志</div>
+                <div class="setting-desc">在浏览器中查看 GitHub Releases 版本记录</div>
+              </div>
+              <span class="chevron-icon">›</span>
             </div>
-            <button class="btn btn-secondary btn-xs" id="btn-pick-clash-dir">更改</button>
+
+            <div class="setting-row setting-row-clickable" id="btn-open-repo" role="button" tabindex="0">
+              <div class="setting-info">
+                <div class="setting-label">项目主页</div>
+                <div class="setting-desc">https://github.com/booeq/ClashGate</div>
+              </div>
+              <span class="chevron-icon">›</span>
+            </div>
+
+            <div class="setting-row setting-row-clickable" id="btn-open-data-dir" role="button" tabindex="0">
+              <div class="setting-info">
+                <div class="setting-label">数据与日志目录</div>
+                <div class="setting-desc" id="about-data-dir-path">%APPDATA%\ClashGate</div>
+              </div>
+              <span class="chevron-icon">›</span>
+            </div>
           </div>
 
-          <div class="setting-row">
-            <div class="setting-info">
-              <div class="setting-label">恢复原版规则</div>
-              <div class="setting-desc">关闭白名单并还原原始 Script.js</div>
-            </div>
-            <button class="btn btn-danger-outline btn-xs" id="btn-restore-clash">一键恢复</button>
-          </div>
-
-          <div class="setting-row">
-            <div class="setting-info">
-              <div class="setting-label">重置默认应用</div>
-            </div>
-            <button class="btn btn-secondary btn-xs" id="btn-reset-apps">重置</button>
-          </div>
+          <!-- Section 4: Minimal Footer -->
+          <div class="about-footer">AI-Tools · ClashGate</div>
         </div>
       </section>
     </main>

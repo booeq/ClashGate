@@ -1,103 +1,136 @@
-﻿param(
-    [string]$Version = "0.2.0",
-    [string]$Owner = "booeq",
-    [string]$Repo = "ClashGate"
+﻿<#
+.SYNOPSIS
+    ClashGate 本机构建与 GitHub Release 直传发布脚本（默认便携单文件 .exe）。
+.EXAMPLE
+    .\scripts\publish-release.ps1 -Tag v0.2.0
+    .\scripts\publish-release.ps1 -Tag v0.2.0 -WithInstaller
+#>
+param(
+    [Parameter(Mandatory = $true)]
+    [string]$Tag,
+    [string]$Repo = 'booeq/ClashGate',
+    [string]$ProjectName = 'ClashGate',
+    [string]$Notes = '',
+    [switch]$WithInstaller,
+    [switch]$SkipBuild,
+    [switch]$SkipTests,
+    [switch]$Draft
 )
 
-$ErrorActionPreference = "Stop"
-[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$version = $Tag.TrimStart('v', 'V')
 
-$ProjectRoot = Split-Path -Parent $PSScriptRoot
-$Tag = "v$Version"
-$ArtifactsDir = Join-Path $ProjectRoot "artifacts\$Tag"
-$SetupExe = Join-Path $ArtifactsDir "ClashGate-Windows-$Tag-setup.exe"
-$ShaFile = Join-Path $ArtifactsDir "SHA256SUMS.txt"
-
-if (-not (Test-Path $SetupExe)) { throw "Installer not found: $SetupExe" }
-if (-not (Test-Path $ShaFile)) { throw "SHA256SUMS.txt not found: $ShaFile" }
-
-# Resolve GitHub token (GH_TOKEN / GITHUB_TOKEN / git credential fill)
-$Token = if ($env:GH_TOKEN) { $env:GH_TOKEN } elseif ($env:GITHUB_TOKEN) { $env:GITHUB_TOKEN } else { "" }
-if (-not $Token) {
-    $prevEap = $ErrorActionPreference
-    $ErrorActionPreference = "Continue"
-    $cred = "protocol=https`nhost=github.com`n`n" | git credential fill 2>$null
-    $ErrorActionPreference = $prevEap
-    foreach ($line in $cred) {
-        if ($line -match '^password=(.+)$') {
-            $Token = $Matches[1].Trim()
-            break
+function Get-GitHubToken {
+    if ($env:GH_TOKEN) { return $env:GH_TOKEN.Trim() }
+    if ($env:GITHUB_TOKEN) { return $env:GITHUB_TOKEN.Trim() }
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        if (Get-Command gh -ErrorAction SilentlyContinue) {
+            $ghToken = (& gh auth token 2>$null | Select-Object -First 1) -as [string]
+            if ($ghToken -and $ghToken.Trim()) { return $ghToken.Trim() }
         }
+        $credOutput = ("protocol=https`nhost=github.com`n" | git credential fill 2>$null) -join "`n"
+        foreach ($line in ($credOutput -split "`r?`n")) {
+            if ($line -like 'password=*') {
+                return ($line -replace '^password=', '').Trim()
+            }
+        }
+    } finally {
+        $ErrorActionPreference = $prev
     }
-}
-if (-not $Token) { throw "GitHub token not found in environment or git credential manager." }
-
-$Headers = @{
-    Authorization = "Bearer $Token"
-    Accept        = "application/vnd.github+json"
-    "User-Agent"  = "ClashGate-Release-Script"
+    throw '未找到 GitHub Token：请设置 GH_TOKEN 环境变量或先通过 gh auth login / git credential 登录 GitHub。'
 }
 
-# 1. Ensure repository exists
+if (-not $SkipBuild) {
+    $buildArgs = @{ Version = $version }
+    if ($WithInstaller) { $buildArgs['Installer'] = $true }
+    if ($SkipTests) { $buildArgs['SkipTests'] = $true }
+    & (Join-Path $PSScriptRoot 'build-windows.ps1') @buildArgs
+}
+
+$distDir = Join-Path $root 'dist'
+$portableLocal = Join-Path $distDir "$ProjectName.exe"
+if (-not (Test-Path -LiteralPath $portableLocal)) {
+    throw "未找到便携版可执行文件: $portableLocal"
+}
+
+$uploadList = New-Object System.Collections.Generic.List[object]
+$uploadList.Add([PSCustomObject]@{
+    LocalPath  = $portableLocal
+    RemoteName = "$ProjectName-Windows-v$version.exe"
+})
+
+$setupName = "$ProjectName-Windows-v$version-setup.exe"
+$setupLocal = Join-Path $distDir $setupName
+if ($WithInstaller -and (Test-Path -LiteralPath $setupLocal)) {
+    $uploadList.Add([PSCustomObject]@{
+        LocalPath  = $setupLocal
+        RemoteName = $setupName
+    })
+}
+
+$sumLines = foreach ($item in $uploadList) {
+    $h = (Get-FileHash -LiteralPath $item.LocalPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    "$h  $($item.RemoteName)"
+}
+$sumPath = Join-Path $distDir 'SHA256SUMS.txt'
+[System.IO.File]::WriteAllText($sumPath, (($sumLines -join "`n") + "`n"), [System.Text.UTF8Encoding]::new($false))
+[System.IO.File]::WriteAllText(
+    (Join-Path $distDir 'VERSION.txt'),
+    ("version=$Tag`nbuiltAt=$((Get-Date).ToString('yyyy-MM-dd HH:mm:ss'))`n" + ($sumLines -join "`n") + "`n"),
+    [System.Text.UTF8Encoding]::new($false)
+)
+$uploadList.Add([PSCustomObject]@{ LocalPath = $sumPath; RemoteName = 'SHA256SUMS.txt' })
+
+$token = Get-GitHubToken
+$headers = @{
+    Authorization = "Bearer $token"
+    Accept        = 'application/vnd.github+json'
+    'User-Agent'  = "$ProjectName-Release-Script"
+}
+
+$release = $null
 try {
-    Invoke-RestMethod -Uri "https://api.github.com/repos/$Owner/$Repo" -Headers $Headers -Method Get | Out-Null
-    Write-Host "Repo $Owner/$Repo exists." -ForegroundColor Cyan
+    $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/tags/$Tag" -Headers $headers -Method Get
+    Write-Output "复用已有 Release: $($release.html_url)"
 } catch {
-    Write-Host "Creating GitHub repo $Owner/$Repo..." -ForegroundColor Cyan
-    $repoBody = @{
-        name        = $Repo
-        description = "ClashGate - Lightweight app-whitelist routing & traffic statistics companion for Clash Verge Rev (Windows)"
-        private     = $false
-        auto_init   = $false
-    } | ConvertTo-Json -Compress
-    Invoke-RestMethod -Uri "https://api.github.com/user/repos" -Headers $Headers -Method Post -ContentType "application/json; charset=utf-8" -Body ([System.Text.Encoding]::UTF8.GetBytes($repoBody)) | Out-Null
-}
-
-# 2. Ensure GitHub Release exists for tag
-$Release = $null
-try {
-    $Release = Invoke-RestMethod -Uri "https://api.github.com/repos/$Owner/$Repo/releases/tags/$Tag" -Headers $Headers -Method Get
-    Write-Host "Found existing release $Tag (id=$($Release.id))." -ForegroundColor Cyan
-} catch {
-    Write-Host "Creating GitHub Release $Tag..." -ForegroundColor Cyan
-    $notes = @"
-## ClashGate $Tag
-
-Clash Verge Rev 轻量级应用白名单分流与流量统计伴侣（Windows）。
-
-### 本次更新
-- 应用级白名单分流：未勾选程序 100% 直连，支持「全代理」与「智能分流（国内直连）」双档模式
-- 自动对接 Clash Verge 2.6.0 全局扩展脚本，并通过 Mihomo 管道 `payload` 接口秒级热重载
-- 新增「流量统计」模块：支持今日（24 小时）/ 近 7 天 / 近 30 天汇总、梯子与直连双色柱状图及分软件排行下钻
-- 支持系统托盘最小化后台轻量记账（可在设置中关闭）
-
-### 下载说明
-- **推荐**：下载 `ClashGate-Windows-$Tag-setup.exe` 直接安装（免管理员弹窗，自动创建桌面快捷方式，支持覆盖升级）。
-"@
-    $relBody = @{
-        tag_name   = $Tag
-        name       = "ClashGate $Tag"
-        body       = $notes
-        draft      = $false
-        prerelease = $false
-    } | ConvertTo-Json -Compress
-    $Release = Invoke-RestMethod -Uri "https://api.github.com/repos/$Owner/$Repo/releases" -Headers $Headers -Method Post -ContentType "application/json; charset=utf-8" -Body ([System.Text.Encoding]::UTF8.GetBytes($relBody))
-}
-
-# 3. Upload assets (delete existing asset with same name first if present)
-$UploadBase = $Release.upload_url -replace '\{\?name,label\}$', ''
-$ExistingAssets = Invoke-RestMethod -Uri "https://api.github.com/repos/$Owner/$Repo/releases/$($Release.id)/assets" -Headers $Headers -Method Get
-
-foreach ($filePath in @($SetupExe, $ShaFile)) {
-    $fileName = Split-Path -Leaf $filePath
-    $old = $ExistingAssets | Where-Object { $_.name -eq $fileName } | Select-Object -First 1
-    if ($old) {
-        Invoke-RestMethod -Uri "https://api.github.com/repos/$Owner/$Repo/releases/assets/$($old.id)" -Headers $Headers -Method Delete | Out-Null
+    $bodyObj = @{
+        tag_name               = $Tag
+        name                   = "$ProjectName $Tag"
+        draft                  = [bool]$Draft
+        prerelease             = $false
+        generate_release_notes = [string]::IsNullOrWhiteSpace($Notes)
     }
-    $contentType = if ($fileName.EndsWith(".exe")) { "application/octet-stream" } else { "text/plain; charset=utf-8" }
-    Write-Host "Uploading $fileName..." -ForegroundColor Cyan
-    $uploadUri = "${UploadBase}?name=$([uri]::EscapeDataString($fileName))"
-    Invoke-RestMethod -Uri $uploadUri -Headers $Headers -Method Post -ContentType $contentType -InFile $filePath | Out-Null
+    if (-not [string]::IsNullOrWhiteSpace($Notes)) {
+        $bodyObj['body'] = $Notes
+    }
+    $bodyJson = $bodyObj | ConvertTo-Json -Depth 4
+    $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases" -Headers $headers -Method Post -ContentType 'application/json; charset=utf-8' -Body ([System.Text.Encoding]::UTF8.GetBytes($bodyJson))
+    Write-Output "已创建 Release: $($release.html_url)"
 }
 
-Write-Host "Release published: $($Release.html_url)" -ForegroundColor Green
+$uploadBase = ($release.upload_url -replace '\{\?.*\}$', '')
+$existingAssets = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/$($release.id)/assets" -Headers $headers -Method Get
+
+foreach ($item in $uploadList) {
+    $fileName = $item.RemoteName
+    $dup = $existingAssets | Where-Object { $_.name -eq $fileName }
+    foreach ($d in $dup) {
+        Write-Output "删除同名旧资产: $fileName (id=$($d.id))"
+        Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/assets/$($d.id)" -Headers $headers -Method Delete | Out-Null
+    }
+    $contentType = if ($fileName.EndsWith('.exe')) {
+        'application/octet-stream'
+    } else {
+        'text/plain; charset=utf-8'
+    }
+    $encodedName = [System.Uri]::EscapeDataString($fileName)
+    $uploadUri = "${uploadBase}?name=${encodedName}"
+    Write-Output "正在上传: $fileName ..."
+    $uploaded = Invoke-RestMethod -Uri $uploadUri -Headers $headers -Method Post -ContentType $contentType -InFile $item.LocalPath
+    Write-Output "上传完成: $($uploaded.browser_download_url)"
+}
+
+Write-Output "Release 发布完成: $($release.html_url)"

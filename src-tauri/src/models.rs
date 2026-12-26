@@ -55,6 +55,8 @@ pub struct GateConfig {
     pub theme: String,
     #[serde(default = "default_true")]
     pub minimize_to_tray: bool,
+    #[serde(default = "default_true")]
+    pub silent_update_check: bool,
     pub apps: Vec<AppEntry>,
     #[serde(default)]
     pub last_applied: Option<String>,

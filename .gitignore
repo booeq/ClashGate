@@ -1,6 +1,7 @@
 # Build artifacts & caches
 src-tauri/target/
-artifacts/
+/dist/
+/artifacts/
 *.exe
 *.msi
 *.log

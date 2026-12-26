@@ -1,9 +1,15 @@
 const { invoke } = window.__TAURI__.core;
 const { open: openDialog } = window.__TAURI__.dialog;
+const { listen } = window.__TAURI__.event;
 
 let state = {
   config: null,
   status: null,
+  appMeta: null,
+  updateInfo: null,
+  checkingUpdate: false,
+  installingUpdate: false,
+  aboutOpen: false,
   processes: [],
   activeTab: "whitelist",
   categoryFilter: "全部",
@@ -122,6 +128,7 @@ function renderHero() {
 
   $("setting-theme").value = cfg.theme || "system";
   $("setting-minimize-tray").checked = cfg.minimize_to_tray !== false;
+  $("setting-silent-update").checked = cfg.silent_update_check !== false;
 }
 
 function renderApps() {
@@ -404,6 +411,114 @@ function renderTraffic() {
     .join("");
 }
 
+function formatTokenSource(meta) {
+  if (!meta) return "未配置（公开仓库无需配置）";
+  const map = {
+    local_override: "已使用本地手动配置的更新凭据",
+    env_gh_token: "已自动读取环境变量 GH_TOKEN",
+    env_github_token: "已自动读取环境变量 GITHUB_TOKEN",
+    gh_cli: "已自动复用本机 gh CLI 凭据",
+    git_credential: "已自动复用本机 Git 凭据管理器",
+    env_ai_tools_pat: "已自动读取环境变量 AI_TOOLS_UPDATER_PAT",
+    workspace_secret: "已自动读取工作区只读凭据",
+    none: "未配置（公开仓库无需配置，私有仓库可手动填入只读 PAT）",
+  };
+  return map[meta.token_source] || "未配置";
+}
+
+function renderAppMeta() {
+  const meta = state.appMeta;
+  if (!meta) return;
+  const verText = `v${meta.version}`;
+  $("settings-version-text").textContent = verText;
+  $("about-version-badge").textContent = verText;
+  $("about-data-dir-path").textContent = meta.data_dir;
+  $("about-token-source").textContent = formatTokenSource(meta);
+}
+
+function renderUpdateIndicators() {
+  const hasUpdate = Boolean(state.updateInfo && state.updateInfo.has_update);
+  $("topbar-update-dot").classList.toggle("hidden", !hasUpdate);
+  $("nav-update-dot").classList.toggle("hidden", !hasUpdate);
+  $("about-entry-dot").classList.toggle("hidden", !hasUpdate);
+}
+
+function renderUpdateSection(errorMsg = null) {
+  renderUpdateIndicators();
+  const statusEl = $("about-update-status");
+  const availBox = $("about-update-available");
+  const btnCheck = $("btn-check-update");
+
+  btnCheck.disabled = state.checkingUpdate || state.installingUpdate;
+  btnCheck.textContent = state.checkingUpdate ? "检查中..." : "检查更新";
+
+  if (errorMsg) {
+    statusEl.textContent = errorMsg;
+    availBox.classList.add("hidden");
+    return;
+  }
+
+  const info = state.updateInfo;
+  if (!info) {
+    statusEl.textContent = "点击检查 GitHub Releases 最新版本";
+    availBox.classList.add("hidden");
+    return;
+  }
+
+  if (info.has_update) {
+    statusEl.textContent = `发现新版本 v${info.latest_version}（当前 v${info.current_version}）`;
+    $("about-latest-version").textContent = `新版本 v${info.latest_version}`;
+    $("about-published-at").textContent = info.published_at ? info.published_at.slice(0, 10) : "";
+    $("about-release-notes").textContent = info.release_notes || "暂无更新说明。";
+    const sizeText = info.exe_size ? ` · ${formatBytes(info.exe_size)}` : "";
+    $("about-asset-meta").textContent = info.exe_asset_name
+      ? `${info.exe_asset_name}${sizeText}`
+      : "未检测到便携版 .exe 资产";
+    $("btn-install-update").disabled = state.installingUpdate || !info.exe_asset_name;
+    availBox.classList.remove("hidden");
+  } else {
+    statusEl.textContent = `当前已是最新版本（v${info.current_version}）`;
+    availBox.classList.add("hidden");
+  }
+}
+
+function setAboutView(open) {
+  state.aboutOpen = open;
+  $("settings-main-view").classList.toggle("hidden", open);
+  $("settings-about-view").classList.toggle("hidden", !open);
+  if (state.activeTab === "settings") {
+    $("page-title").textContent = open ? "关于 ClashGate" : "设置";
+  }
+}
+
+async function runUpdateCheck(silent = false) {
+  if (state.checkingUpdate) return;
+  state.checkingUpdate = true;
+  if (!silent) {
+    renderUpdateSection();
+  }
+  try {
+    const res = await invoke("check_for_updates");
+    state.updateInfo = res;
+    renderUpdateSection();
+    if (!silent) {
+      if (res.has_update) {
+        showToast(`发现新版本 v${res.latest_version}`, "info");
+      } else {
+        showToast(`当前已是最新版本 v${res.current_version}`, "success", 2200);
+      }
+    }
+  } catch (e) {
+    if (!silent) {
+      renderUpdateSection(String(e));
+      showToast(String(e), "error", 4000);
+    }
+  } finally {
+    state.checkingUpdate = false;
+    renderUpdateSection();
+  }
+}
+
 function switchTab(tab) {
   state.activeTab = tab;
   document.querySelectorAll(".nav-item").forEach((b) => {
@@ -412,12 +527,16 @@ function switchTab(tab) {
   document.querySelectorAll(".tab-panel").forEach((p) => {
     p.classList.toggle("active", p.id === `tab-${tab}`);
   });
+  $("btn-topbar-settings").classList.toggle("active", tab === "settings");
+  if (tab !== "settings") {
+    setAboutView(false);
+  }
   const titles = {
     whitelist: "应用白名单",
     traffic: "流量统计",
     processes: "进程扫描",
     preview: "规则预览",
-    settings: "设置",
+    settings: state.aboutOpen ? "关于 ClashGate" : "设置",
   };
   $("page-title").textContent = titles[tab] || "ClashGate";
 
@@ -553,6 +672,117 @@ function bindEvents() {
   $("setting-minimize-tray").addEventListener("change", (e) => {
     state.config.minimize_to_tray = e.target.checked;
     persistConfig();
+  });
+
+  $("setting-silent-update").addEventListener("change", (e) => {
+    state.config.silent_update_check = e.target.checked;
+    persistConfig();
+  });
+
+  $("btn-topbar-settings").addEventListener("click", () => {
+    setAboutView(false);
+    switchTab("settings");
+  });
+
+  const openAboutHandler = () => {
+    setAboutView(true);
+    renderAppMeta();
+    renderUpdateSection();
+  };
+  $("btn-open-about").addEventListener("click", openAboutHandler);
+  $("btn-open-about").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      openAboutHandler();
+    }
+  });
+  $("btn-back-settings").addEventListener("click", () => setAboutView(false));
+
+  $("btn-check-update").addEventListener("click", () => runUpdateCheck(false));
+
+  $("btn-install-update").addEventListener("click", async () => {
+    if (!state.updateInfo || state.installingUpdate) return;
+    state.installingUpdate = true;
+    $("btn-install-update").disabled = true;
+    $("btn-install-update").textContent = "更新中...";
+    $("btn-check-update").disabled = true;
+    $("about-progress-wrap").classList.remove("hidden");
+    $("about-progress-fill").style.width = "0%";
+    $("about-progress-pct").textContent = "0%";
+    $("about-progress-msg").textContent = "正在启动下载...";
+    try {
+      await invoke("download_and_install_update", { update: state.updateInfo });
+      $("about-progress-fill").style.width = "100%";
+      $("about-progress-pct").textContent = "100%";
+      $("about-progress-msg").textContent = "校验通过，即将重启应用...";
+      showToast("下载校验完成，正在原地替换并重启...", "success", 3000);
+    } catch (e) {
+      state.installingUpdate = false;
+      $("btn-install-update").disabled = false;
+      $("btn-install-update").textContent = "立即更新";
+      $("btn-check-update").disabled = false;
+      $("about-progress-msg").textContent = `更新失败: ${e}`;
+      showToast(`更新失败: ${e}`, "error", 5000);
+    }
+  });
+
+  $("btn-toggle-token").addEventListener("click", () => {
+    $("about-token-editor").classList.toggle("hidden");
+  });
+
+  $("btn-save-token").addEventListener("click", async () => {
+    const val = $("input-updater-token").value.trim();
+    if (!val) {
+      showToast("请输入有效的 GitHub PAT，或点击「清除」移除本地凭据", "warn");
+      return;
+    }
+    try {
+      state.appMeta = await invoke("save_updater_token", { token: val });
+      $("input-updater-token").value = "";
+      $("about-token-editor").classList.add("hidden");
+      renderAppMeta();
+      showToast("已保存本地更新凭据", "success", 2200);
+    } catch (e) {
+      showToast(`保存失败: ${e}`, "error");
+    }
+  });
+
+  $("btn-clear-token").addEventListener("click", async () => {
+    try {
+      state.appMeta = await invoke("save_updater_token", { token: "" });
+      $("input-updater-token").value = "";
+      $("about-token-editor").classList.add("hidden");
+      renderAppMeta();
+      showToast("已清除本地更新凭据", "info", 2200);
+    } catch (e) {
+      showToast(`清除失败: ${e}`, "error");
+    }
+  });
+
+  $("btn-open-changelog").addEventListener("click", async () => {
+    const url = state.appMeta?.releases_url || "https://github.com/booeq/ClashGate/releases";
+    try {
+      await invoke("open_external_url", { url });
+    } catch (e) {
+      showToast(`打开失败: ${e}`, "error");
+    }
+  });
+
+  $("btn-open-repo").addEventListener("click", async () => {
+    const url = state.appMeta?.repo_url || "https://github.com/booeq/ClashGate";
+    try {
+      await invoke("open_external_url", { url });
+    } catch (e) {
+      showToast(`打开失败: ${e}`, "error");
+    }
+  });
+
+  $("btn-open-data-dir").addEventListener("click", async () => {
+    try {
+      await invoke("open_data_dir");
+    } catch (e) {
+      showToast(`打开目录失败: ${e}`, "error");
+    }
   });
 
   // Traffic Tab Events
@@ -717,11 +947,33 @@ function bindEvents() {
 async function init() {
   bindEvents();
   try {
+    await listen("update-progress", (event) => {
+      const p = event.payload || {};
+      $("about-progress-wrap").classList.remove("hidden");
+      const pct = Math.max(0, Math.min(100, Number(p.percent) || 0));
+      $("about-progress-fill").style.width = `${pct.toFixed(1)}%`;
+      $("about-progress-pct").textContent = `${Math.round(pct)}%`;
+      if (p.message) {
+        $("about-progress-msg").textContent =
+          p.stage === "downloading" && p.total > 0
+            ? `${p.message} (${formatBytes(p.downloaded)} / ${formatBytes(p.total)})`
+            : p.message;
+      }
+    });
+  } catch (_) {}
+
+  try {
     state.config = await invoke("get_config");
+    state.appMeta = await invoke("get_app_meta");
     applyTheme(state.config.theme || "system");
     renderHero();
     renderApps();
+    renderAppMeta();
+    renderUpdateSection();
     await refreshStatus();
+    if (state.config.silent_update_check !== false) {
+      runUpdateCheck(true);
+    }
   } catch (e) {
     showToast(`初始化失败: ${e}`, "error", 5000);
   }

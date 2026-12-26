@@ -3,6 +3,7 @@ mod models;
 mod rules_engine;
 mod scanner;
 mod traffic;
+mod updater;
 
 use std::fs;
 use std::path::PathBuf;
@@ -18,6 +19,10 @@ use crate::models::{ApplyResult, ClashStatus, GateConfig, RunningProcess};
 use crate::rules_engine::{apply_to_clash, preview_rules};
 use crate::scanner::{build_default_apps, list_running_processes};
 use crate::traffic::{build_report, spawn_traffic_sampler, TrafficRecorder, TrafficReport};
+use crate::updater::{
+    build_app_meta, check_latest_release, download_and_install, open_directory_in_explorer,
+    open_url_in_browser, save_token_override, AppMeta, UpdateCheckResult,
+};
 
 struct AppState {
     recorder: Arc<Mutex<TrafficRecorder>>,
@@ -45,6 +50,7 @@ fn load_or_init_config() -> GateConfig {
         clash_dir_override: None,
         theme: "system".to_string(),
         minimize_to_tray: true,
+        silent_update_check: true,
         apps: build_default_apps(),
         last_applied: None,
     }
@@ -137,6 +143,61 @@ fn clear_traffic_stats(state: State<'_, AppState>) -> Result<(), String> {
     }
 }
 
+#[tauri::command]
+fn get_app_meta() -> AppMeta {
+    build_app_meta(&app_data_dir())
+}
+
+#[tauri::command]
+async fn check_for_updates() -> Result<UpdateCheckResult, String> {
+    let dir = app_data_dir();
+    tauri::async_runtime::spawn_blocking(move || check_latest_release(&dir))
+        .await
+        .map_err(|e| format!("检查更新任务异常: {}", e))?
+}
+
+#[tauri::command]
+async fn download_and_install_update(
+    app: tauri::AppHandle,
+    update: UpdateCheckResult,
+) -> Result<(), String> {
+    let dir = app_data_dir();
+    let app_for_dl = app.clone();
+    tauri::async_runtime::spawn_blocking(move || download_and_install(&app_for_dl, &dir, &update))
+        .await
+        .map_err(|e| format!("更新任务异常: {}", e))??;
+
+    if let Some(st) = app.try_state::<AppState>() {
+        if let Ok(mut rec) = st.recorder.lock() {
+            rec.flush_if_needed(true);
+        }
+    }
+
+    let app_for_exit = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        app_for_exit.exit(0);
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn save_updater_token(token: String) -> Result<AppMeta, String> {
+    let dir = app_data_dir();
+    save_token_override(&dir, &token)?;
+    Ok(build_app_meta(&dir))
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    open_url_in_browser(&url)
+}
+
+#[tauri::command]
+fn open_data_dir() -> Result<(), String> {
+    open_directory_in_explorer(&app_data_dir())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let traffic_path = app_data_dir().join("traffic.json");
@@ -219,7 +280,13 @@ pub fn run() {
             get_preview_rules,
             apply_whitelist,
             get_traffic_stats,
-            clear_traffic_stats
+            clear_traffic_stats,
+            get_app_meta,
+            check_for_updates,
+            download_and_install_update,
+            save_updater_token,
+            open_external_url,
+            open_data_dir
         ])
         .run(tauri::generate_context!())
         .expect("error while running ClashGate");

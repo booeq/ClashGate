@@ -557,6 +557,7 @@ mod tests {
             clash_dir_override: None,
             theme: "system".into(),
             minimize_to_tray: true,
+            silent_update_check: true,
             apps,
             last_applied: None,
         }
