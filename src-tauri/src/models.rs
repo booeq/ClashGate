@@ -44,6 +44,7 @@ pub struct ExtraPattern {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct GateConfig {
     pub whitelist_enabled: bool,
     /// "auto" or a specific proxy group name (e.g. "MESL", "PROXY")
@@ -55,11 +56,29 @@ pub struct GateConfig {
     pub theme: String,
     #[serde(default = "default_true")]
     pub minimize_to_tray: bool,
+    #[serde(default)]
+    pub auto_start: bool,
     #[serde(default = "default_true")]
     pub silent_update_check: bool,
     pub apps: Vec<AppEntry>,
     #[serde(default)]
     pub last_applied: Option<String>,
+}
+
+impl Default for GateConfig {
+    fn default() -> Self {
+        Self {
+            whitelist_enabled: true,
+            proxy_group: "auto".to_string(),
+            clash_dir_override: None,
+            theme: default_theme(),
+            minimize_to_tray: true,
+            auto_start: false,
+            silent_update_check: true,
+            apps: Vec::new(),
+            last_applied: None,
+        }
+    }
 }
 
 fn default_theme() -> String {

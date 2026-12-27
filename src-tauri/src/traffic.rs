@@ -12,6 +12,7 @@ use serde_json::Value;
 use crate::clash_ipc::{detect_clash_dir, find_mihomo_pipe, pipe_http_request};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct BucketStats {
     pub proxy_up: u64,
     pub proxy_down: u64,
@@ -34,6 +35,7 @@ impl BucketStats {
 /// Persisted hourly traffic store:
 /// date ("YYYY-MM-DD") -> hour ("00".."23") -> app_name -> BucketStats
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct TrafficStore {
     pub days: HashMap<String, HashMap<String, HashMap<String, BucketStats>>>,
 }
@@ -92,10 +94,25 @@ pub struct TrafficRecorder {
 
 impl TrafficRecorder {
     pub fn new(store_path: PathBuf) -> Self {
-        let store = fs::read_to_string(&store_path)
-            .ok()
-            .and_then(|s| serde_json::from_str::<TrafficStore>(&s).ok())
-            .unwrap_or_default();
+        let store = if let Ok(text) = fs::read_to_string(&store_path) {
+            match serde_json::from_str::<TrafficStore>(&text) {
+                Ok(s) => s,
+                Err(_) => {
+                    // Preserve corrupted or incompatible traffic data before falling back to empty store.
+                    if let Some(parent) = store_path.parent() {
+                        let ts = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_secs())
+                            .unwrap_or(0);
+                        let backup = parent.join(format!("traffic.corrupt-{ts}.bak"));
+                        let _ = fs::copy(&store_path, &backup);
+                    }
+                    TrafficStore::default()
+                }
+            }
+        } else {
+            TrafficStore::default()
+        };
 
         Self {
             store,
@@ -551,5 +568,32 @@ mod tests {
         assert_eq!(filtered.proxy_bytes, 550);
         assert_eq!(filtered.direct_bytes, 0);
         assert_eq!(filtered.apps.len(), 2);
+    }
+
+    #[test]
+    fn test_corrupt_traffic_file_is_backed_up() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "clashgate_traffic_test_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).unwrap();
+        let corrupt_path = temp_dir.join("traffic.json");
+        fs::write(&corrupt_path, "{ invalid json !!!").unwrap();
+
+        let rec = TrafficRecorder::new(corrupt_path.clone());
+        assert!(rec.store.days.is_empty());
+
+        let has_backup = fs::read_dir(&temp_dir)
+            .unwrap()
+            .flatten()
+            .any(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("traffic.corrupt-")
+            });
+        assert!(has_backup, "expected corrupt traffic.json backup file");
+
+        let _ = fs::remove_dir_all(&temp_dir);
     }
 }

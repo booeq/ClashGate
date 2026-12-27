@@ -176,6 +176,10 @@ pub fn build_default_apps() -> Vec<AppEntry> {
                 match_type: MatchType::Name,
                 pattern: "ssh.exe".into(),
             },
+            ExtraPattern {
+                match_type: MatchType::Name,
+                pattern: "gh.exe".into(),
+            },
         ],
         note: "GitHub 仓库 clone / push".into(),
         detected: true,

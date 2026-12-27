@@ -7,7 +7,18 @@ mod updater;
 
 use std::fs;
 use std::path::PathBuf;
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
+
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
+
+#[cfg(target_os = "windows")]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+#[cfg(target_os = "windows")]
+const REG_RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+#[cfg(target_os = "windows")]
+const REG_RUN_VALUE: &str = "ClashGate";
 
 use chrono::Local;
 use tauri::menu::{Menu, MenuItem};
@@ -37,11 +48,81 @@ fn gate_config_path() -> PathBuf {
     app_data_dir().join("config.json")
 }
 
+#[cfg(target_os = "windows")]
+fn is_auto_start_enabled() -> bool {
+    Command::new("reg")
+        .args(["query", REG_RUN_KEY, "/v", REG_RUN_VALUE])
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn is_auto_start_enabled() -> bool {
+    false
+}
+
+#[cfg(target_os = "windows")]
+fn apply_auto_start_registry(enabled: bool) -> Result<(), String> {
+    if enabled {
+        let exe = std::env::current_exe().map_err(|e| format!("无法获取当前程序路径: {}", e))?;
+        let cmd_val = format!("\"{}\" --silent", exe.to_string_lossy());
+        let status = Command::new("reg")
+            .args([
+                "add",
+                REG_RUN_KEY,
+                "/v",
+                REG_RUN_VALUE,
+                "/t",
+                "REG_SZ",
+                "/d",
+                &cmd_val,
+                "/f",
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .status()
+            .map_err(|e| format!("写入注册表失败: {}", e))?;
+        if !status.success() {
+            return Err("写入 Windows 开机启动项失败".to_string());
+        }
+    } else {
+        let _ = Command::new("reg")
+            .args(["delete", REG_RUN_KEY, "/v", REG_RUN_VALUE, "/f"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "windows"))]
+fn apply_auto_start_registry(_enabled: bool) -> Result<(), String> {
+    Ok(())
+}
+
 fn load_or_init_config() -> GateConfig {
     let path = gate_config_path();
     if let Ok(text) = fs::read_to_string(&path) {
-        if let Ok(cfg) = serde_json::from_str::<GateConfig>(&text) {
-            return cfg;
+        match serde_json::from_str::<GateConfig>(&text) {
+            Ok(cfg) => return cfg,
+            Err(_) => {
+                // Preserve corrupted or incompatible config before falling back to defaults.
+                let ts = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                let backup = app_data_dir().join(format!("config.corrupt-{ts}.bak"));
+                let _ = fs::copy(&path, &backup);
+            }
         }
     }
     GateConfig {
@@ -50,6 +131,7 @@ fn load_or_init_config() -> GateConfig {
         clash_dir_override: None,
         theme: "system".to_string(),
         minimize_to_tray: true,
+        auto_start: is_auto_start_enabled(),
         silent_update_check: true,
         apps: build_default_apps(),
         last_applied: None,
@@ -61,19 +143,34 @@ fn save_config_to_disk(cfg: &GateConfig) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("创建配置目录失败: {}", e))?;
     }
+    if path.exists() {
+        let bak = app_data_dir().join("config.json.bak");
+        let _ = fs::copy(&path, &bak);
+    }
     let json = serde_json::to_string_pretty(cfg).map_err(|e| format!("序列化失败: {}", e))?;
     fs::write(&path, json).map_err(|e| format!("保存配置失败: {}", e))
 }
 
 #[tauri::command]
 fn get_config() -> GateConfig {
-    load_or_init_config()
+    let mut cfg = load_or_init_config();
+    cfg.auto_start = is_auto_start_enabled();
+    cfg
 }
 
 #[tauri::command]
 fn save_config(config: GateConfig) -> Result<GateConfig, String> {
     save_config_to_disk(&config)?;
     Ok(config)
+}
+
+#[tauri::command]
+fn set_auto_start(enabled: bool) -> Result<GateConfig, String> {
+    apply_auto_start_registry(enabled)?;
+    let mut cfg = load_or_init_config();
+    cfg.auto_start = enabled;
+    save_config_to_disk(&cfg)?;
+    Ok(cfg)
 }
 
 #[tauri::command]
@@ -256,6 +353,19 @@ pub fn run() {
                 builder = builder.icon(icon.clone());
             }
             let _ = builder.build(app)?;
+
+            // Keep registry path fresh if user enabled auto-start and moved/upgraded the portable exe.
+            if is_auto_start_enabled() {
+                let _ = apply_auto_start_registry(true);
+            }
+
+            let start_silent = std::env::args().any(|a| a == "--silent");
+            if !start_silent {
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.show();
+                    let _ = win.set_focus();
+                }
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -274,6 +384,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_config,
             save_config,
+            set_auto_start,
             reset_default_apps,
             get_clash_status,
             get_running_processes,

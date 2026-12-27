@@ -128,6 +128,7 @@ function renderHero() {
 
   $("setting-theme").value = cfg.theme || "system";
   $("setting-minimize-tray").checked = cfg.minimize_to_tray !== false;
+  $("setting-auto-start").checked = Boolean(cfg.auto_start);
   $("setting-silent-update").checked = cfg.silent_update_check !== false;
 }
 
@@ -672,6 +673,17 @@ function bindEvents() {
   $("setting-minimize-tray").addEventListener("change", (e) => {
     state.config.minimize_to_tray = e.target.checked;
     persistConfig();
+  });
+
+  $("setting-auto-start").addEventListener("change", async (e) => {
+    const enabled = e.target.checked;
+    try {
+      state.config = await invoke("set_auto_start", { enabled });
+      showToast(enabled ? "已开启开机静默启动" : "已关闭开机启动", "success", 2200);
+    } catch (err) {
+      e.target.checked = !enabled;
+      showToast(`设置开机启动失败: ${err}`, "error", 4000);
+    }
   });
 
   $("setting-silent-update").addEventListener("change", (e) => {
