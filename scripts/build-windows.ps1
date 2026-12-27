@@ -21,7 +21,7 @@ if (-not $Version) {
         $conf = Get-Content -Raw -Encoding UTF8 $confPath | ConvertFrom-Json
         $Version = $conf.version
     }
-    if (-not $Version) { $Version = '0.3.0' }
+    if (-not $Version) { $Version = '0.3.2' }
 }
 $Version = $Version.TrimStart('v', 'V')
 

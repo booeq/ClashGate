@@ -1,9 +1,10 @@
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum MatchType {
     /// Match all executables inside a directory (best for Electron/IDE apps with sub-processes)
+    #[default]
     Dir,
     /// Match an exact executable full path
     Exe,
@@ -11,16 +12,18 @@ pub enum MatchType {
     Name,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ProxyMode {
     /// All traffic from this app goes through proxy (LAN/localhost still DIRECT)
+    #[default]
     ForceProxy,
     /// Only overseas traffic goes through proxy; domestic sites & downloads stay DIRECT
     SmartProxy,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AppEntry {
     pub id: String,
     pub name: String,
@@ -29,15 +32,13 @@ pub struct AppEntry {
     pub mode: ProxyMode,
     pub match_type: MatchType,
     pub pattern: String,
-    #[serde(default)]
     pub extra_patterns: Vec<ExtraPattern>,
-    #[serde(default)]
     pub note: String,
-    #[serde(default)]
     pub detected: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ExtraPattern {
     pub match_type: MatchType,
     pub pattern: String,

@@ -958,6 +958,17 @@ function bindEvents() {
 
 async function init() {
   bindEvents();
+  const colorSchemeMedia = window.matchMedia("(prefers-color-scheme: dark)");
+  const onColorSchemeChange = () => {
+    if ((state.config?.theme || "system") === "system") {
+      applyTheme("system");
+    }
+  };
+  if (typeof colorSchemeMedia.addEventListener === "function") {
+    colorSchemeMedia.addEventListener("change", onColorSchemeChange);
+  } else if (typeof colorSchemeMedia.addListener === "function") {
+    colorSchemeMedia.addListener(onColorSchemeChange);
+  }
   try {
     await listen("update-progress", (event) => {
       const p = event.payload || {};

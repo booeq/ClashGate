@@ -1,6 +1,6 @@
 #define MyAppName "ClashGate"
 #ifndef MyAppVersion
-  #define MyAppVersion "0.3.0"
+  #define MyAppVersion "0.3.2"
 #endif
 #define MyAppPublisher "ClashGate"
 #define MyAppExeName "clash-gate.exe"

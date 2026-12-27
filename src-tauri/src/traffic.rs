@@ -197,7 +197,8 @@ impl TrafficRecorder {
             let _ = fs::create_dir_all(parent);
         }
         if let Ok(json) = serde_json::to_string(&self.store) {
-            if fs::write(&self.store_path, json).is_ok() {
+            let tmp = self.store_path.with_extension("json.tmp");
+            if fs::write(&tmp, json).is_ok() && fs::rename(&tmp, &self.store_path).is_ok() {
                 self.dirty = false;
                 self.last_flush = Instant::now();
             }
@@ -454,14 +455,30 @@ pub fn build_report(
 }
 
 /// Spawn a lightweight background thread polling Mihomo `/connections` every 3 seconds.
-pub fn spawn_traffic_sampler(recorder: Arc<Mutex<TrafficRecorder>>) {
+pub fn spawn_traffic_sampler(
+    recorder: Arc<Mutex<TrafficRecorder>>,
+    clash_dir_override: Arc<Mutex<Option<String>>>,
+) {
     thread::spawn(move || {
         let mut tick_count: u64 = 0;
+        let mut cached_pipe: Option<String> = None;
+        let mut cached_override: Option<String> = None;
         loop {
-            let clash_dir = detect_clash_dir(None);
-            let pipe = find_mihomo_pipe(clash_dir.as_deref());
+            let current_override = clash_dir_override
+                .lock()
+                .ok()
+                .and_then(|g| g.clone());
+            if current_override != cached_override {
+                cached_override = current_override.clone();
+                cached_pipe = None;
+            }
 
-            if let Some(ref pipe_name) = pipe {
+            if cached_pipe.is_none() {
+                let clash_dir = detect_clash_dir(current_override.as_deref());
+                cached_pipe = find_mihomo_pipe(clash_dir.as_deref());
+            }
+
+            if let Some(ref pipe_name) = cached_pipe {
                 if let Some(samples) = fetch_live_connections(pipe_name) {
                     let now = Local::now();
                     let date_key = now.format("%Y-%m-%d").to_string();
@@ -474,8 +491,11 @@ pub fn spawn_traffic_sampler(recorder: Arc<Mutex<TrafficRecorder>>) {
                         }
                         rec.flush_if_needed(false);
                     }
-                } else if let Ok(mut rec) = recorder.lock() {
-                    rec.recording = false;
+                } else {
+                    cached_pipe = None;
+                    if let Ok(mut rec) = recorder.lock() {
+                        rec.recording = false;
+                    }
                 }
             } else if let Ok(mut rec) = recorder.lock() {
                 rec.recording = false;

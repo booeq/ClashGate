@@ -1,6 +1,6 @@
 [package]
 name = "clash-gate"
-version = "0.3.1"
+version = "0.3.2"
 description = "ClashGate - Whitelist App Routing Companion for Clash Verge"
 edition = "2021"
 

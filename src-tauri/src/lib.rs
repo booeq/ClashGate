@@ -37,6 +37,7 @@ use crate::updater::{
 
 struct AppState {
     recorder: Arc<Mutex<TrafficRecorder>>,
+    clash_dir_override: Arc<Mutex<Option<String>>>,
 }
 
 fn app_data_dir() -> PathBuf {
@@ -148,7 +149,9 @@ fn save_config_to_disk(cfg: &GateConfig) -> Result<(), String> {
         let _ = fs::copy(&path, &bak);
     }
     let json = serde_json::to_string_pretty(cfg).map_err(|e| format!("序列化失败: {}", e))?;
-    fs::write(&path, json).map_err(|e| format!("保存配置失败: {}", e))
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, json).map_err(|e| format!("写入临时配置失败: {}", e))?;
+    fs::rename(&tmp, &path).map_err(|e| format!("保存配置失败: {}", e))
 }
 
 #[tauri::command]
@@ -159,8 +162,11 @@ fn get_config() -> GateConfig {
 }
 
 #[tauri::command]
-fn save_config(config: GateConfig) -> Result<GateConfig, String> {
+fn save_config(state: State<'_, AppState>, config: GateConfig) -> Result<GateConfig, String> {
     save_config_to_disk(&config)?;
+    if let Ok(mut guard) = state.clash_dir_override.lock() {
+        *guard = config.clash_dir_override.clone();
+    }
     Ok(config)
 }
 
@@ -197,11 +203,17 @@ fn get_preview_rules(config: GateConfig) -> Vec<String> {
 }
 
 #[tauri::command]
-fn apply_whitelist(mut config: GateConfig) -> Result<ApplyResult, String> {
+fn apply_whitelist(
+    state: State<'_, AppState>,
+    mut config: GateConfig,
+) -> Result<ApplyResult, String> {
     let result = apply_to_clash(&config);
     if result.success {
         config.last_applied = Some(Local::now().format("%Y-%m-%d %H:%M:%S").to_string());
         save_config_to_disk(&config)?;
+        if let Ok(mut guard) = state.clash_dir_override.lock() {
+            *guard = config.clash_dir_override.clone();
+        }
     }
     Ok(result)
 }
@@ -299,12 +311,15 @@ fn open_data_dir() -> Result<(), String> {
 pub fn run() {
     let traffic_path = app_data_dir().join("traffic.json");
     let recorder = Arc::new(Mutex::new(TrafficRecorder::new(traffic_path)));
-    spawn_traffic_sampler(Arc::clone(&recorder));
+    let initial_override = load_or_init_config().clash_dir_override;
+    let clash_dir_override = Arc::new(Mutex::new(initial_override));
+    spawn_traffic_sampler(Arc::clone(&recorder), Arc::clone(&clash_dir_override));
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState {
             recorder: Arc::clone(&recorder),
+            clash_dir_override,
         })
         .setup(|app| {
             let show_i = MenuItem::with_id(app, "show", "打开 ClashGate", true, None::<&str>)?;

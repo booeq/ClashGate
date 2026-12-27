@@ -182,16 +182,16 @@ fn read_git_credential_token() -> Option<String> {
 }
 
 fn read_workspace_secret_token() -> Option<String> {
-    let mut candidates: Vec<PathBuf> = vec![
-        PathBuf::from(r"e:\Projects\AI-Tools\_workspace\secrets\github-updater-pat.txt"),
-        PathBuf::from("_workspace").join("secrets").join("github-updater-pat.txt"),
-    ];
+    let rel = Path::new("_workspace")
+        .join("secrets")
+        .join("github-updater-pat.txt");
+    let mut candidates: Vec<PathBuf> = vec![rel.clone()];
 
     if let Ok(cwd) = std::env::current_dir() {
         let mut cur = Some(cwd.as_path());
         for _ in 0..4 {
             if let Some(dir) = cur {
-                candidates.push(dir.join("_workspace").join("secrets").join("github-updater-pat.txt"));
+                candidates.push(dir.join(&rel));
                 cur = dir.parent();
             }
         }
@@ -199,9 +199,9 @@ fn read_workspace_secret_token() -> Option<String> {
 
     if let Ok(exe) = std::env::current_exe() {
         let mut cur = exe.parent();
-        for _ in 0..4 {
+        for _ in 0..6 {
             if let Some(dir) = cur {
-                candidates.push(dir.join("_workspace").join("secrets").join("github-updater-pat.txt"));
+                candidates.push(dir.join(&rel));
                 cur = dir.parent();
             }
         }
@@ -580,29 +580,30 @@ pub fn download_and_install(
 
     let current_exe = std::env::current_exe().map_err(|e| format!("无法获取当前程序路径: {}", e))?;
     let script_path = temp_dir.join("ClashGate-apply-update.ps1");
-    let script_body = r#"$ErrorActionPreference = 'SilentlyContinue'
-$pidToWait = [int]$env:CG_PID
-$src = $env:CG_SRC
-$dst = $env:CG_DST
-$self = $env:CG_SCRIPT
-for ($i = 0; $i -lt 80; $i++) {
-    if (-not (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue)) { break }
-    Start-Sleep -Milliseconds 250
-}
-Start-Sleep -Milliseconds 300
-for ($i = 0; $i -lt 12; $i++) {
-    try {
-        Move-Item -LiteralPath $src -Destination $dst -Force -ErrorAction Stop
-        break
-    } catch {
-        Start-Sleep -Milliseconds 400
-    }
-}
-if (Test-Path -LiteralPath $dst) {
-    Start-Process -FilePath $dst
-}
-Remove-Item -LiteralPath $self -Force -ErrorAction SilentlyContinue
-"#;
+    let script_body = "\u{feff}$ErrorActionPreference = 'SilentlyContinue'\r\n\
+$pidToWait = [int]$env:CG_PID\r\n\
+$src = $env:CG_SRC\r\n\
+$dst = $env:CG_DST\r\n\
+$self = $env:CG_SCRIPT\r\n\
+for ($i = 0; $i -lt 80; $i++) {\r\n\
+    if (-not (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue)) { break }\r\n\
+    Start-Sleep -Milliseconds 250\r\n\
+}\r\n\
+Start-Sleep -Milliseconds 300\r\n\
+$moved = $false\r\n\
+for ($i = 0; $i -lt 25; $i++) {\r\n\
+    try {\r\n\
+        Move-Item -LiteralPath $src -Destination $dst -Force -ErrorAction Stop\r\n\
+        $moved = $true\r\n\
+        break\r\n\
+    } catch {\r\n\
+        Start-Sleep -Milliseconds 400\r\n\
+    }\r\n\
+}\r\n\
+if ($moved -and (Test-Path -LiteralPath $dst)) {\r\n\
+    Start-Process -FilePath $dst\r\n\
+}\r\n\
+Remove-Item -LiteralPath $self -Force -ErrorAction SilentlyContinue\r\n";
     fs::write(&script_path, script_body).map_err(|e| format!("写入更新脚本失败: {}", e))?;
 
     let mut cmd = run_hidden_command(
@@ -631,10 +632,15 @@ Remove-Item -LiteralPath $self -Force -ErrorAction SilentlyContinue
 
 pub fn open_url_in_browser(url: &str) -> Result<(), String> {
     let trimmed = url.trim();
-    if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
+    if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
+        return Err("无效的链接格式".to_string());
+    }
+    let parsed = reqwest::Url::parse(trimmed).map_err(|_| "无效的链接格式".to_string())?;
+    if !matches!(parsed.scheme(), "https" | "http") {
         return Err("仅支持打开 http/https 链接".to_string());
     }
-    run_hidden_command("cmd", &["/C", "start", "", trimmed])
+    Command::new("explorer.exe")
+        .arg(parsed.as_str())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
