@@ -22,6 +22,7 @@ pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const REPO_NAME: &str = "ClashGate";
 pub const REPO_URL: &str = "https://github.com/booeq/ClashGate";
 pub const RELEASES_URL: &str = "https://github.com/booeq/ClashGate/releases";
+pub const SELF_HOSTED_LATEST_URL: &str = "https://update.booeq.xyz/ClashGate/latest.json";
 const LATEST_RELEASE_API: &str = "https://api.github.com/repos/booeq/ClashGate/releases/latest";
 const UPDATE_PROGRESS_EVENT: &str = "update-progress";
 
@@ -48,8 +49,136 @@ pub struct UpdateCheckResult {
     pub exe_asset_url: Option<String>,
     pub exe_download_url: Option<String>,
     pub exe_size: Option<u64>,
+    #[serde(default)]
+    pub exe_sha256: Option<String>,
     pub checksum_asset_url: Option<String>,
     pub checksum_download_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct SelfHostedAsset {
+    #[serde(default)]
+    filename: String,
+    #[serde(default)]
+    url: String,
+    #[serde(default)]
+    sha256: Option<String>,
+    #[serde(default)]
+    size: Option<u64>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct SelfHostedAssets {
+    #[serde(default)]
+    windows: Option<SelfHostedAsset>,
+    #[serde(default)]
+    checksum: Option<SelfHostedAsset>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SelfHostedManifest {
+    #[serde(default)]
+    version: String,
+    #[serde(default)]
+    tag: String,
+    #[serde(default)]
+    notes: String,
+    #[serde(default)]
+    published_at: Option<String>,
+    #[serde(default)]
+    assets: Option<SelfHostedAssets>,
+}
+
+fn normalize_sha256(raw: Option<&str>) -> Option<String> {
+    let s = raw?.trim();
+    if s.len() == 64 && s.chars().all(|c| c.is_ascii_hexdigit()) {
+        Some(s.to_ascii_lowercase())
+    } else {
+        None
+    }
+}
+
+fn is_github_api_url(url: &str) -> bool {
+    reqwest::Url::parse(url.trim()).is_ok_and(|u| {
+        u.scheme() == "https"
+            && u.host_str().is_some_and(|h| h.eq_ignore_ascii_case("api.github.com"))
+    })
+}
+
+fn resolve_download_target<'a>(
+    api_url: Option<&'a str>,
+    browser_url: Option<&'a str>,
+    token: Option<&'a str>,
+) -> Result<(&'a str, bool), String> {
+    if let (Some(tok), Some(url)) = (token.filter(|t| !t.trim().is_empty()), api_url) {
+        if is_github_api_url(url) {
+            let _ = tok;
+            return Ok((url, true));
+        }
+    }
+    let direct = browser_url
+        .filter(|u| !u.trim().is_empty())
+        .or_else(|| api_url.filter(|u| !u.trim().is_empty()))
+        .ok_or_else(|| "Release 缺少可用的下载地址".to_string())?;
+    Ok((direct, false))
+}
+
+fn parse_self_hosted_manifest(body: &str, current_version: &str) -> Result<UpdateCheckResult, String> {
+    let manifest: SelfHostedManifest =
+        serde_json::from_str(body).map_err(|e| format!("解析自建更新清单失败: {}", e))?;
+    let raw_ver = if !manifest.version.trim().is_empty() {
+        manifest.version.trim()
+    } else {
+        manifest.tag.trim()
+    };
+    let latest_clean = raw_ver.trim_start_matches(['v', 'V']).to_string();
+    if latest_clean.is_empty() {
+        return Err("自建更新清单缺少版本号".to_string());
+    }
+    let assets = manifest
+        .assets
+        .ok_or_else(|| "自建更新清单缺少 assets".to_string())?;
+    let win = assets
+        .windows
+        .ok_or_else(|| "自建更新清单缺少 windows 资产".to_string())?;
+    let filename = win.filename.trim();
+    let url = win.url.trim();
+    if filename.is_empty() || url.is_empty() {
+        return Err("windows 资产信息不完整".to_string());
+    }
+    let checksum_dl = assets
+        .checksum
+        .map(|c| c.url.trim().to_string())
+        .filter(|u| !u.is_empty());
+
+    Ok(UpdateCheckResult {
+        current_version: current_version.to_string(),
+        has_update: is_newer_version(current_version, &latest_clean),
+        latest_version: latest_clean,
+        release_notes: manifest.notes.trim().to_string(),
+        release_url: RELEASES_URL.to_string(),
+        published_at: manifest.published_at.filter(|s| !s.trim().is_empty()),
+        exe_asset_name: Some(filename.to_string()),
+        // Never put self-hosted URL in GitHub API URL field.
+        exe_asset_url: None,
+        exe_download_url: Some(url.to_string()),
+        exe_size: win.size,
+        exe_sha256: normalize_sha256(win.sha256.as_deref()),
+        checksum_asset_url: None,
+        checksum_download_url: checksum_dl,
+    })
+}
+
+fn check_with_fallback<S, G>(fetch_self_hosted: S, fetch_github: G) -> Result<UpdateCheckResult, String>
+where
+    S: FnOnce() -> Result<UpdateCheckResult, String>,
+    G: FnOnce() -> Result<UpdateCheckResult, String>,
+{
+    match fetch_self_hosted() {
+        Ok(res) => Ok(res),
+        Err(_) => fetch_github(),
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -361,7 +490,33 @@ fn build_http_client(follow_redirects: bool) -> Result<Client, String> {
         .map_err(|e| format!("初始化 HTTP 客户端失败: {}", e))
 }
 
+fn check_self_hosted_release() -> Result<UpdateCheckResult, String> {
+    let client = Client::builder()
+        .redirect(Policy::limited(5))
+        .connect_timeout(Duration::from_secs(8))
+        .timeout(Duration::from_secs(12))
+        .build()
+        .map_err(|e| format!("初始化 HTTP 客户端失败: {}", e))?;
+    let resp = client
+        .get(SELF_HOSTED_LATEST_URL)
+        .header(ACCEPT, "application/json")
+        .header(USER_AGENT, user_agent())
+        .send()
+        .map_err(|e| format!("连接自建更新源失败: {}", e))?;
+    if !resp.status().is_success() {
+        return Err(format!("自建更新源返回 HTTP {}", resp.status().as_u16()));
+    }
+    let body = resp
+        .text()
+        .map_err(|e| format!("读取自建更新清单失败: {}", e))?;
+    parse_self_hosted_manifest(&body, APP_VERSION)
+}
+
 pub fn check_latest_release(data_dir: &Path) -> Result<UpdateCheckResult, String> {
+    check_with_fallback(check_self_hosted_release, || check_github_latest_release(data_dir))
+}
+
+fn check_github_latest_release(data_dir: &Path) -> Result<UpdateCheckResult, String> {
     let (token, _) = resolve_github_token(data_dir);
     let client = build_http_client(true)?;
 
@@ -412,6 +567,7 @@ pub fn check_latest_release(data_dir: &Path) -> Result<UpdateCheckResult, String
         exe_asset_url: exe_asset.map(|a| a.url.clone()),
         exe_download_url: exe_asset.map(|a| a.browser_download_url.clone()),
         exe_size: exe_asset.map(|a| a.size),
+        exe_sha256: None,
         checksum_asset_url: checksum_asset.map(|a| a.url.clone()),
         checksum_download_url: checksum_asset.map(|a| a.browser_download_url.clone()),
     })
@@ -423,8 +579,10 @@ fn fetch_asset_stream(
     token: Option<&str>,
 ) -> Result<reqwest::blocking::Response, String> {
     let clean_client = build_http_client(true)?;
+    let (url, send_auth) = resolve_download_target(api_url, browser_url, token)?;
 
-    if let (Some(tok), Some(url)) = (token, api_url) {
+    if send_auth {
+        let tok = token.unwrap_or("").trim();
         // Explicit no-redirect request to GitHub API so Authorization is never leaked to S3.
         let no_redirect = build_http_client(false)?;
         let resp = no_redirect
@@ -458,9 +616,6 @@ fn fetch_asset_stream(
         return Err(format!("下载私有资产失败（HTTP {}）", status.as_u16()));
     }
 
-    let url = browser_url
-        .or(api_url)
-        .ok_or_else(|| "Release 缺少可用的下载地址".to_string())?;
     let resp = clean_client
         .get(url)
         .header(USER_AGENT, user_agent())
@@ -499,8 +654,12 @@ pub fn download_and_install(
         .exe_asset_name
         .as_deref()
         .ok_or_else(|| "该 Release 未包含 Windows 便携版 .exe 资产".to_string())?;
-    if update.checksum_asset_url.is_none() && update.checksum_download_url.is_none() {
-        return Err("该 Release 缺少 SHA256SUMS.txt 校验文件，已取消更新".to_string());
+    let inline_sha = normalize_sha256(update.exe_sha256.as_deref());
+    if inline_sha.is_none()
+        && update.checksum_asset_url.is_none()
+        && update.checksum_download_url.is_none()
+    {
+        return Err("该 Release 缺少 SHA256SUMS.txt 或内联 SHA-256 校验值，已取消更新".to_string());
     }
 
     let (token, _) = resolve_github_token(data_dir);
@@ -550,22 +709,26 @@ pub fn download_and_install(
     let actual_sha = to_hex_lower(&hasher.finalize());
     emit_progress(app, "verifying", downloaded, total.max(downloaded), "正在校验 SHA-256...");
 
-    let checksum_resp = fetch_asset_stream(
-        update.checksum_asset_url.as_deref(),
-        update.checksum_download_url.as_deref(),
-        token.as_deref(),
-    )?;
-    let checksum_text = checksum_resp
-        .text()
-        .map_err(|e| {
-            let _ = fs::remove_file(&temp_exe);
-            format!("读取 SHA256SUMS.txt 失败: {}", e)
-        })?;
+    let expected_sha = if let Some(hash) = inline_sha {
+        hash
+    } else {
+        let checksum_resp = fetch_asset_stream(
+            update.checksum_asset_url.as_deref(),
+            update.checksum_download_url.as_deref(),
+            token.as_deref(),
+        )?;
+        let checksum_text = checksum_resp
+            .text()
+            .map_err(|e| {
+                let _ = fs::remove_file(&temp_exe);
+                format!("读取 SHA256SUMS.txt 失败: {}", e)
+            })?;
 
-    let expected_sha = parse_sha256sums(&checksum_text, exe_name).ok_or_else(|| {
-        let _ = fs::remove_file(&temp_exe);
-        format!("SHA256SUMS.txt 中未找到 {} 的校验记录", exe_name)
-    })?;
+        parse_sha256sums(&checksum_text, exe_name).ok_or_else(|| {
+            let _ = fs::remove_file(&temp_exe);
+            format!("SHA256SUMS.txt 中未找到 {} 的校验记录", exe_name)
+        })?
+    };
 
     if actual_sha != expected_sha {
         let _ = fs::remove_file(&temp_exe);
@@ -734,5 +897,59 @@ mod tests {
         let (exe, sums) = select_release_assets(&assets);
         assert!(exe.is_none());
         assert!(sums.is_none());
+    }
+
+    #[test]
+    fn test_self_hosted_manifest_without_checksum_uses_inline_sha256() {
+        let win_hash = "1a4519c4b7fc7f72c8b4ba2853a26411ff81fe806d3463b30863b9fa67761ca4";
+        let json = format!(
+            r#"{{
+                "project": "ClashGate",
+                "version": "0.3.2",
+                "tag": "v0.3.2",
+                "publishedAt": "2026-12-27T17:32:17Z",
+                "notes": "Initial publish to self-hosted update server (update.booeq.xyz)",
+                "assets": {{
+                    "windows": {{
+                        "filename": "ClashGate-Windows-v0.3.2.exe",
+                        "url": "https://update.booeq.xyz/ClashGate/ClashGate-Windows-v0.3.2.exe",
+                        "sha256": "{win_hash}",
+                        "size": 3700736
+                    }}
+                }}
+            }}"#
+        );
+        let parsed = parse_self_hosted_manifest(&json, "0.3.1").expect("should parse");
+        assert!(parsed.has_update);
+        assert_eq!(parsed.latest_version, "0.3.2");
+        assert!(parsed.exe_asset_url.is_none());
+        assert_eq!(
+            parsed.exe_download_url.as_deref(),
+            Some("https://update.booeq.xyz/ClashGate/ClashGate-Windows-v0.3.2.exe")
+        );
+        assert_eq!(parsed.exe_sha256.as_deref(), Some(win_hash));
+        assert!(parsed.checksum_asset_url.is_none());
+        assert!(parsed.checksum_download_url.is_none());
+
+        let (url, send_auth) = resolve_download_target(
+            parsed.exe_download_url.as_deref(),
+            parsed.exe_download_url.as_deref(),
+            Some("ghp_secret"),
+        )
+        .unwrap();
+        assert_eq!(url, "https://update.booeq.xyz/ClashGate/ClashGate-Windows-v0.3.2.exe");
+        assert!(!send_auth);
+
+        let (gh_url, gh_auth) = resolve_download_target(
+            Some("https://api.github.com/repos/booeq/ClashGate/releases/assets/1"),
+            Some("https://github.com/booeq/ClashGate/releases/download/v0.3.2/a.exe"),
+            Some("ghp_secret"),
+        )
+        .unwrap();
+        assert!(gh_auth);
+        assert!(gh_url.starts_with("https://api.github.com/"));
+
+        let fallback = check_with_fallback(|| Err("offline".into()), || Ok(parsed.clone())).unwrap();
+        assert_eq!(fallback.latest_version, "0.3.2");
     }
 }
