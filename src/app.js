@@ -412,21 +412,6 @@ function renderTraffic() {
     .join("");
 }
 
-function formatTokenSource(meta) {
-  if (!meta) return "未配置（公开仓库无需配置）";
-  const map = {
-    local_override: "已使用本地手动配置的更新凭据",
-    env_gh_token: "已自动读取环境变量 GH_TOKEN",
-    env_github_token: "已自动读取环境变量 GITHUB_TOKEN",
-    gh_cli: "已自动复用本机 gh CLI 凭据",
-    git_credential: "已自动复用本机 Git 凭据管理器",
-    env_ai_tools_pat: "已自动读取环境变量 AI_TOOLS_UPDATER_PAT",
-    workspace_secret: "已自动读取工作区只读凭据",
-    none: "未配置（公开仓库无需配置，私有仓库可手动填入只读 PAT）",
-  };
-  return map[meta.token_source] || "未配置";
-}
-
 function renderAppMeta() {
   const meta = state.appMeta;
   if (!meta) return;
@@ -434,7 +419,6 @@ function renderAppMeta() {
   $("settings-version-text").textContent = verText;
   $("about-version-badge").textContent = verText;
   $("about-data-dir-path").textContent = meta.data_dir;
-  $("about-token-source").textContent = formatTokenSource(meta);
 }
 
 function renderUpdateIndicators() {
@@ -461,7 +445,7 @@ function renderUpdateSection(errorMsg = null) {
 
   const info = state.updateInfo;
   if (!info) {
-    statusEl.textContent = "点击检查 GitHub Releases 最新版本";
+    statusEl.textContent = state.checkingUpdate ? "正在检查更新..." : "点击检查最新版本（自建更新源）";
     availBox.classList.add("hidden");
     return;
   }
@@ -492,14 +476,36 @@ function setAboutView(open) {
   }
 }
 
+let inFlightUpdateCheck = null;
+
 async function runUpdateCheck(silent = false) {
-  if (state.checkingUpdate) return;
+  if (state.installingUpdate) return;
+  if (inFlightUpdateCheck) {
+    if (!silent) {
+      renderUpdateSection();
+      try {
+        const res = await inFlightUpdateCheck;
+        if (res) {
+          showToast(
+            res.has_update ? `发现新版本 v${res.latest_version}` : `当前已是最新版本 v${res.current_version}`,
+            res.has_update ? "info" : "success",
+            2200
+          );
+        }
+      } catch (e) {
+        renderUpdateSection(String(e));
+        showToast(String(e), "error", 4000);
+      }
+    }
+    return;
+  }
   state.checkingUpdate = true;
   if (!silent) {
     renderUpdateSection();
   }
   try {
-    const res = await invoke("check_for_updates");
+    inFlightUpdateCheck = invoke("check_for_updates");
+    const res = await inFlightUpdateCheck;
     state.updateInfo = res;
     renderUpdateSection();
     if (!silent) {
@@ -515,6 +521,7 @@ async function runUpdateCheck(silent = false) {
       showToast(String(e), "error", 4000);
     }
   } finally {
+    inFlightUpdateCheck = null;
     state.checkingUpdate = false;
     renderUpdateSection();
   }
@@ -738,41 +745,8 @@ function bindEvents() {
     }
   });
 
-  $("btn-toggle-token").addEventListener("click", () => {
-    $("about-token-editor").classList.toggle("hidden");
-  });
-
-  $("btn-save-token").addEventListener("click", async () => {
-    const val = $("input-updater-token").value.trim();
-    if (!val) {
-      showToast("请输入有效的 GitHub PAT，或点击「清除」移除本地凭据", "warn");
-      return;
-    }
-    try {
-      state.appMeta = await invoke("save_updater_token", { token: val });
-      $("input-updater-token").value = "";
-      $("about-token-editor").classList.add("hidden");
-      renderAppMeta();
-      showToast("已保存本地更新凭据", "success", 2200);
-    } catch (e) {
-      showToast(`保存失败: ${e}`, "error");
-    }
-  });
-
-  $("btn-clear-token").addEventListener("click", async () => {
-    try {
-      state.appMeta = await invoke("save_updater_token", { token: "" });
-      $("input-updater-token").value = "";
-      $("about-token-editor").classList.add("hidden");
-      renderAppMeta();
-      showToast("已清除本地更新凭据", "info", 2200);
-    } catch (e) {
-      showToast(`清除失败: ${e}`, "error");
-    }
-  });
-
   $("btn-open-changelog").addEventListener("click", async () => {
-    const url = state.appMeta?.releases_url || "https://github.com/booeq/ClashGate/releases";
+    const url = state.appMeta?.releases_url || "https://github.com/booeq/ClashGate/blob/main/CHANGELOG.md";
     try {
       await invoke("open_external_url", { url });
     } catch (e) {

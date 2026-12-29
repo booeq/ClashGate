@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.3.4 (2026-12-29)
+- 自更新全面收敛至纯自建更新源 `https://update.booeq.xyz/ClashGate/latest.json`：移除 GitHub Releases 回退、移除关于页「更新凭据」UI 与主线程 `gh`/`git credential` 探测卡顿。
+- 增加在途更新检查 Promise 复用与强制 HTTPS `update.booeq.xyz` 白名单及 SHA-256 校验，更新日志改为指向 `CHANGELOG.md`。
+- 迁移 `scripts/publish-release.ps1` 至自建更新源 `update.booeq.xyz`。
+
 ## v0.3.2 (2026-12-27)
 - 加固配置与流量数据持久化：配置与流量记录改为同目录 `.tmp` 原子写入，为 `AppEntry` / `ExtraPattern` 补齐反序列化默认容错
 - 优化后台流量采样器：支持读取用户自定义的 `clash_dir_override` 并缓存 Mihomo Named Pipe 连接

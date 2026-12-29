@@ -1,136 +1,147 @@
-﻿<#
-.SYNOPSIS
-    ClashGate 本机构建与 GitHub Release 直传发布脚本（默认便携单文件 .exe）。
-.EXAMPLE
-    .\scripts\publish-release.ps1 -Tag v0.2.0
-    .\scripts\publish-release.ps1 -Tag v0.2.0 -WithInstaller
-#>
-param(
-    [Parameter(Mandatory = $true)]
-    [string]$Tag,
-    [string]$Repo = 'booeq/ClashGate',
-    [string]$ProjectName = 'ClashGate',
-    [string]$Notes = '',
-    [switch]$WithInstaller,
-    [switch]$SkipBuild,
-    [switch]$SkipTests,
-    [switch]$Draft
-)
-
-$ErrorActionPreference = 'Stop'
-$root = Split-Path -Parent $PSScriptRoot
-$version = $Tag.TrimStart('v', 'V')
-
-function Get-GitHubToken {
-    if ($env:GH_TOKEN) { return $env:GH_TOKEN.Trim() }
-    if ($env:GITHUB_TOKEN) { return $env:GITHUB_TOKEN.Trim() }
-    $prev = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    try {
-        if (Get-Command gh -ErrorAction SilentlyContinue) {
-            $ghToken = (& gh auth token 2>$null | Select-Object -First 1) -as [string]
-            if ($ghToken -and $ghToken.Trim()) { return $ghToken.Trim() }
-        }
-        $credOutput = ("protocol=https`nhost=github.com`n" | git credential fill 2>$null) -join "`n"
-        foreach ($line in ($credOutput -split "`r?`n")) {
-            if ($line -like 'password=*') {
-                return ($line -replace '^password=', '').Trim()
-            }
-        }
-    } finally {
-        $ErrorActionPreference = $prev
-    }
-    throw '未找到 GitHub Token：请设置 GH_TOKEN 环境变量或先通过 gh auth login / git credential 登录 GitHub。'
-}
-
-if (-not $SkipBuild) {
-    $buildArgs = @{ Version = $version }
-    if ($WithInstaller) { $buildArgs['Installer'] = $true }
-    if ($SkipTests) { $buildArgs['SkipTests'] = $true }
-    & (Join-Path $PSScriptRoot 'build-windows.ps1') @buildArgs
-}
-
-$distDir = Join-Path $root 'dist'
-$portableLocal = Join-Path $distDir "$ProjectName.exe"
-if (-not (Test-Path -LiteralPath $portableLocal)) {
-    throw "未找到便携版可执行文件: $portableLocal"
-}
-
-$uploadList = New-Object System.Collections.Generic.List[object]
-$uploadList.Add([PSCustomObject]@{
-    LocalPath  = $portableLocal
-    RemoteName = "$ProjectName-Windows-v$version.exe"
-})
-
-$setupName = "$ProjectName-Windows-v$version-setup.exe"
-$setupLocal = Join-Path $distDir $setupName
-if ($WithInstaller -and (Test-Path -LiteralPath $setupLocal)) {
-    $uploadList.Add([PSCustomObject]@{
-        LocalPath  = $setupLocal
-        RemoteName = $setupName
-    })
-}
-
-$sumLines = foreach ($item in $uploadList) {
-    $h = (Get-FileHash -LiteralPath $item.LocalPath -Algorithm SHA256).Hash.ToLowerInvariant()
-    "$h  $($item.RemoteName)"
-}
-$sumPath = Join-Path $distDir 'SHA256SUMS.txt'
-[System.IO.File]::WriteAllText($sumPath, (($sumLines -join "`n") + "`n"), [System.Text.UTF8Encoding]::new($false))
-[System.IO.File]::WriteAllText(
-    (Join-Path $distDir 'VERSION.txt'),
-    ("version=$Tag`nbuiltAt=$((Get-Date).ToString('yyyy-MM-dd HH:mm:ss'))`n" + ($sumLines -join "`n") + "`n"),
-    [System.Text.UTF8Encoding]::new($false)
-)
-$uploadList.Add([PSCustomObject]@{ LocalPath = $sumPath; RemoteName = 'SHA256SUMS.txt' })
-
-$token = Get-GitHubToken
-$headers = @{
-    Authorization = "Bearer $token"
-    Accept        = 'application/vnd.github+json'
-    'User-Agent'  = "$ProjectName-Release-Script"
-}
-
-$release = $null
-try {
-    $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/tags/$Tag" -Headers $headers -Method Get
-    Write-Output "复用已有 Release: $($release.html_url)"
-} catch {
-    $bodyObj = @{
-        tag_name               = $Tag
-        name                   = "$ProjectName $Tag"
-        draft                  = [bool]$Draft
-        prerelease             = $false
-        generate_release_notes = [string]::IsNullOrWhiteSpace($Notes)
-    }
-    if (-not [string]::IsNullOrWhiteSpace($Notes)) {
-        $bodyObj['body'] = $Notes
-    }
-    $bodyJson = $bodyObj | ConvertTo-Json -Depth 4
-    $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases" -Headers $headers -Method Post -ContentType 'application/json; charset=utf-8' -Body ([System.Text.Encoding]::UTF8.GetBytes($bodyJson))
-    Write-Output "已创建 Release: $($release.html_url)"
-}
-
-$uploadBase = ($release.upload_url -replace '\{\?.*\}$', '')
-$existingAssets = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/$($release.id)/assets" -Headers $headers -Method Get
-
-foreach ($item in $uploadList) {
-    $fileName = $item.RemoteName
-    $dup = $existingAssets | Where-Object { $_.name -eq $fileName }
-    foreach ($d in $dup) {
-        Write-Output "删除同名旧资产: $fileName (id=$($d.id))"
-        Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/assets/$($d.id)" -Headers $headers -Method Delete | Out-Null
-    }
-    $contentType = if ($fileName.EndsWith('.exe')) {
-        'application/octet-stream'
-    } else {
-        'text/plain; charset=utf-8'
-    }
-    $encodedName = [System.Uri]::EscapeDataString($fileName)
-    $uploadUri = "${uploadBase}?name=${encodedName}"
-    Write-Output "正在上传: $fileName ..."
-    $uploaded = Invoke-RestMethod -Uri $uploadUri -Headers $headers -Method Post -ContentType $contentType -InFile $item.LocalPath
-    Write-Output "上传完成: $($uploaded.browser_download_url)"
-}
-
-Write-Output "Release 发布完成: $($release.html_url)"
+﻿<#
+.SYNOPSIS
+    ClashGate 本机构建并推送至自建更新源（https://update.booeq.xyz/ClashGate/）。
+.EXAMPLE
+    .\scripts\publish-release.ps1 -Tag v1.0.0 -Notes "更新说明"
+#>
+param(
+    [Parameter(Mandatory = $true)]
+    [string]$Tag,
+    [string]$ProjectName = 'ClashGate',
+    [string]$Notes = '',
+    [string]$SshHost = 'gcp',
+    [string]$UpdatesDir = '/var/www/updates',
+    [switch]$SkipBuild,
+    [switch]$SkipTests,
+    [switch]$SkipIndexRefresh
+)
+
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$distDir = Join-Path $root 'dist'
+$version = $Tag.Trim().TrimStart('v', 'V')
+$normTag = "v$version"
+
+if (-not $SkipBuild) {
+    $winArgs = @{ Version = $version }
+    if ($SkipTests) { $winArgs['SkipTests'] = $true }
+    & (Join-Path $PSScriptRoot 'build-windows.ps1') @winArgs
+    if ($LASTEXITCODE -ne 0) { throw '构建 Windows 便携版 EXE 失败' }
+}
+
+$items = New-Object System.Collections.Generic.List[object]
+$exeLocal = Join-Path $distDir "$ProjectName.exe"
+if (-not (Test-Path -LiteralPath $exeLocal)) {
+    throw "未找到 Windows 便携版 EXE: $exeLocal"
+}
+$items.Add([PSCustomObject]@{ Key = 'windows'; LocalPath = $exeLocal; RemoteName = "$ProjectName-Windows-v$version.exe" })
+if ($items.Count -eq 0) {
+    throw '没有可发布的产物文件'
+}
+
+$sumLines = New-Object System.Collections.Generic.List[string]
+$assetsMap = [ordered]@{}
+$baseUrl = 'https://update.booeq.xyz'
+
+foreach ($it in $items) {
+    $fi = Get-Item -LiteralPath $it.LocalPath
+    $hash = (Get-FileHash -LiteralPath $it.LocalPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $sumLines.Add("$hash  $($it.RemoteName)")
+    $assetsMap[$it.Key] = [ordered]@{
+        filename = $it.RemoteName
+        url      = "$baseUrl/$ProjectName/$($it.RemoteName)"
+        sha256   = $hash
+        size     = [int64]$fi.Length
+    }
+}
+
+$utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+$sumPath = Join-Path $distDir 'SHA256SUMS.txt'
+[System.IO.File]::WriteAllText($sumPath, (($sumLines -join "`n") + "`n"), $utf8NoBom)
+[System.IO.File]::WriteAllText(
+    (Join-Path $distDir 'VERSION.txt'),
+    ("version=$normTag`nbuiltAt=$((Get-Date).ToString('yyyy-MM-dd HH:mm:ss'))`n" + ($sumLines -join "`n") + "`n"),
+    $utf8NoBom
+)
+
+$sumItem = Get-Item -LiteralPath $sumPath
+$sumHash = (Get-FileHash -LiteralPath $sumPath -Algorithm SHA256).Hash.ToLowerInvariant()
+$assetsMap['checksum'] = [ordered]@{
+    filename = 'SHA256SUMS.txt'
+    url      = "$baseUrl/$ProjectName/SHA256SUMS.txt"
+    sha256   = $sumHash
+    size     = [int64]$sumItem.Length
+}
+
+$latestObj = [ordered]@{
+    project     = $ProjectName
+    version     = $version
+    tag         = $normTag
+    publishedAt = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+    notes       = $Notes.Trim()
+    assets      = $assetsMap
+}
+
+$stageDir = Join-Path ([System.IO.Path]::GetTempPath()) ("publish-$ProjectName-" + [System.Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
+try {
+    $uploadFiles = New-Object System.Collections.Generic.List[string]
+    $keepNames = New-Object System.Collections.Generic.List[string]
+    foreach ($it in $items) {
+        $staged = Join-Path $stageDir $it.RemoteName
+        Copy-Item -LiteralPath $it.LocalPath -Destination $staged -Force
+        $uploadFiles.Add($staged)
+        $keepNames.Add($it.RemoteName)
+    }
+    $stagedSum = Join-Path $stageDir 'SHA256SUMS.txt'
+    Copy-Item -LiteralPath $sumPath -Destination $stagedSum -Force
+    $uploadFiles.Add($stagedSum)
+    $keepNames.Add('SHA256SUMS.txt')
+
+    $latestLocal = Join-Path $stageDir 'latest.json'
+    [System.IO.File]::WriteAllText($latestLocal, (($latestObj | ConvertTo-Json -Depth 6) + "`n"), $utf8NoBom)
+    $uploadFiles.Add($latestLocal)
+    $keepNames.Add('latest.json')
+
+    $remoteProjDir = "$UpdatesDir/$ProjectName"
+    $keepExpr = ($keepNames | ForEach-Object { "! -name '$_'" }) -join ' '
+    Write-Host "[1/3] 准备远端目录 $remoteProjDir 并清理旧版产物..." -ForegroundColor Cyan
+    & ssh $SshHost "mkdir -p '$remoteProjDir' && find '$remoteProjDir' -maxdepth 1 -type f $keepExpr -delete"
+    if ($LASTEXITCODE -ne 0) { throw '远端目录准备失败' }
+
+    Write-Host "[2/3] 上传最新产物、SHA256SUMS.txt 与 latest.json..." -ForegroundColor Cyan
+    & scp @uploadFiles "${SshHost}:${remoteProjDir}/"
+    if ($LASTEXITCODE -ne 0) { throw '上传产物失败' }
+
+    if (-not $SkipIndexRefresh) {
+        Write-Host "[3/3] 刷新根目录 index.json..." -ForegroundColor Cyan
+        $rebuildPy = @"
+import json, os, datetime
+root = '$UpdatesDir'
+projects = []
+for entry in sorted(os.scandir(root), key=lambda e: e.name.lower()):
+    if not entry.is_dir():
+        continue
+    lp = os.path.join(entry.path, 'latest.json')
+    if os.path.isfile(lp):
+        with open(lp, 'r', encoding='utf-8') as f:
+            projects.append(json.load(f))
+idx = {
+    'updatedAt': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
+    'count': len(projects),
+    'projects': projects,
+}
+tmp = os.path.join(root, 'index.json.tmp')
+with open(tmp, 'w', encoding='utf-8') as f:
+    json.dump(idx, f, ensure_ascii=False, indent=2)
+    f.write('\n')
+os.replace(tmp, os.path.join(root, 'index.json'))
+"@
+        $rebuildPy | & ssh $SshHost 'python3 -'
+        if ($LASTEXITCODE -ne 0) { throw '刷新 index.json 失败' }
+    }
+} finally {
+    Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+Write-Host "已发布至 $baseUrl/$ProjectName/latest.json ($normTag)" -ForegroundColor Green

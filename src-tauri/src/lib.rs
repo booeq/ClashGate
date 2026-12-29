@@ -32,7 +32,7 @@ use crate::scanner::{build_default_apps, list_running_processes};
 use crate::traffic::{build_report, spawn_traffic_sampler, TrafficRecorder, TrafficReport};
 use crate::updater::{
     build_app_meta, check_latest_release, download_and_install, open_directory_in_explorer,
-    open_url_in_browser, save_token_override, AppMeta, UpdateCheckResult,
+    open_url_in_browser, AppMeta, UpdateCheckResult,
 };
 
 struct AppState {
@@ -259,8 +259,7 @@ fn get_app_meta() -> AppMeta {
 
 #[tauri::command]
 async fn check_for_updates() -> Result<UpdateCheckResult, String> {
-    let dir = app_data_dir();
-    tauri::async_runtime::spawn_blocking(move || check_latest_release(&dir))
+    tauri::async_runtime::spawn_blocking(check_latest_release)
         .await
         .map_err(|e| format!("检查更新任务异常: {}", e))?
 }
@@ -270,9 +269,8 @@ async fn download_and_install_update(
     app: tauri::AppHandle,
     update: UpdateCheckResult,
 ) -> Result<(), String> {
-    let dir = app_data_dir();
     let app_for_dl = app.clone();
-    tauri::async_runtime::spawn_blocking(move || download_and_install(&app_for_dl, &dir, &update))
+    tauri::async_runtime::spawn_blocking(move || download_and_install(&app_for_dl, &update))
         .await
         .map_err(|e| format!("更新任务异常: {}", e))??;
 
@@ -288,13 +286,6 @@ async fn download_and_install_update(
         app_for_exit.exit(0);
     });
     Ok(())
-}
-
-#[tauri::command]
-fn save_updater_token(token: String) -> Result<AppMeta, String> {
-    let dir = app_data_dir();
-    save_token_override(&dir, &token)?;
-    Ok(build_app_meta(&dir))
 }
 
 #[tauri::command]
@@ -410,7 +401,6 @@ pub fn run() {
             get_app_meta,
             check_for_updates,
             download_and_install_update,
-            save_updater_token,
             open_external_url,
             open_data_dir
         ])
